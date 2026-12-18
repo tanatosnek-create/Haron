@@ -21,6 +21,7 @@ jobs:
           cp config.xml build_app/config.xml
           cd build_app
           cordova plugin add cordova-plugin-nearby-connections
+          cordova plugin add cordova-plugin-android-permissions
           cordova platform add android
           cordova build android
       - name: Upload APK
