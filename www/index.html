@@ -123,7 +123,7 @@
     }
 
     document.addEventListener('deviceready', () => {
-      const nearby = window.NearbyConnections;
+      const nearby = (window.cordova && cordova.plugins && cordova.plugins.NearbyConnections) || window.NearbyConnections || window.nearby;
       const permissions = cordova.plugins.permissions;
 
       if (!nearby) {
