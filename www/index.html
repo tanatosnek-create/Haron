@@ -8,7 +8,6 @@
     body { font-family: sans-serif; background: #1e1e2e; color: #fff; margin: 0; height: 100vh; display: flex; flex-direction: column; }
     .screen { display: none; flex-direction: column; height: 100%; }
     .active { display: flex; }
-    
     #profileScreen { justify-content: center; align-items: center; padding: 20px; gap: 15px; text-align: center; }
     .avatars { display: flex; gap: 10px; font-size: 32px; margin: 10px 0; }
     .avatar-opt { padding: 10px; border-radius: 50%; background: #2b2b40; cursor: pointer; border: 2px solid transparent; }
@@ -16,11 +15,9 @@
     input, button { padding: 12px; border-radius: 10px; border: none; font-size: 16px; }
     input { background: #3b3b54; color: #fff; width: 80%; max-width: 300px; }
     button { background: #4a69bd; color: #fff; font-weight: bold; cursor: pointer; }
-    
     header { background: #2b2b40; padding: 15px; display: flex; justify-content: space-between; align-items: center; }
     #nearbyList { flex: 1; padding: 15px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
     .user-card { background: #2b2b40; padding: 15px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; }
-    
     #chatBox { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
     .msg { padding: 10px 14px; border-radius: 14px; max-width: 75%; word-wrap: break-word; }
     .me { background: #4a69bd; align-self: flex-end; }
@@ -31,8 +28,6 @@
   </style>
 </head>
 <body>
-
-  <!-- 1. ЭКРАН ПРОФИЛЯ -->
   <div id="profileScreen" class="screen active">
     <h2>Создайте профиль</h2>
     <div class="avatars" id="avatarPicker">
@@ -43,10 +38,9 @@
       <div class="avatar-opt">👻</div>
     </div>
     <input type="text" id="userNameInput" placeholder="Ваше имя...">
+    <p id="profileError" style="color: #e74c3c; font-size: 14px; margin: 0; min-height: 18px;"></p>
     <button id="saveProfileBtn">Продолжить</button>
   </div>
-
-  <!-- 2. ЭКРАН ПОИСКА ПОБЛИЗОСТИ -->
   <div id="radarScreen" class="screen">
     <header>
       <span id="myProfileLabel">🦊 Гость</span>
@@ -58,8 +52,6 @@
     </div>
     <div id="nearbyList"></div>
   </div>
-
-  <!-- 3. ЭКРАН ЧАТА -->
   <div id="chatScreen" class="screen">
     <header>
       <span id="peerTitle">Чат</span>
@@ -71,51 +63,42 @@
       <button id="sendBtn">➤</button>
     </footer>
   </div>
-
   <script src="cordova.js"></script>
   <script>
     const SERVICE_UUID = "12345678-1234-5678-1234-56789abcdef0";
     const CHAR_UUID = "12345678-1234-5678-1234-56789abcdef1";
-
-    let myProfile = JSON.parse(localStorage.getItem('haron_profile')) || null;
+    let myProfile = null;
+    try { myProfile = JSON.parse(localStorage.getItem('haron_profile')); } catch (e) {}
     let selectedAvatar = "🦊";
     let peerAddress = null;
     let isServerMode = false;
-
     function showScreen(id) {
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
       document.getElementById(id).classList.add('active');
     }
-
-    function setStatus(text) {
-      document.getElementById('radarStatus').textContent = text;
-    }
-
+    function setStatus(text) { document.getElementById('radarStatus').textContent = text; }
     document.querySelectorAll('.avatar-opt').forEach(el => {
-      el.onclick = () => {
+      el.addEventListener('click', () => {
         document.querySelectorAll('.avatar-opt').forEach(a => a.classList.remove('selected'));
         el.classList.add('selected');
         selectedAvatar = el.textContent;
-      };
+      });
     });
-
-    document.getElementById('saveProfileBtn').onclick = () => {
+    document.getElementById('saveProfileBtn').addEventListener('click', () => {
       const name = document.getElementById('userNameInput').value.trim();
-      if (!name) return alert("Введите имя!");
+      const errEl = document.getElementById('profileError');
+      if (!name) { errEl.textContent = "Пожалуйста, введите ваше имя!"; return; }
+      errEl.textContent = "";
       myProfile = { name: name, avatar: selectedAvatar };
-      localStorage.setItem('haron_profile', JSON.stringify(myProfile));
+      try { localStorage.setItem('haron_profile', JSON.stringify(myProfile)); } catch (e) {}
       openRadar();
-    };
-
-    document.getElementById('editProfileBtn').onclick = () => showScreen('profileScreen');
-
+    });
+    document.getElementById('editProfileBtn').addEventListener('click', () => showScreen('profileScreen'));
     function openRadar() {
       document.getElementById('myProfileLabel').textContent = `${myProfile.avatar} ${myProfile.name}`;
       showScreen('radarScreen');
     }
-
-    if (myProfile) openRadar();
-
+    if (myProfile && myProfile.name) openRadar();
     function addMsg(text, type) {
       const box = document.getElementById('chatBox');
       const div = document.createElement('div');
@@ -124,40 +107,20 @@
       box.appendChild(div);
       box.scrollTop = box.scrollHeight;
     }
-
-    function encodeStr(str) {
-      return bluetoothle.bytesToEncodedString(bluetoothle.stringToBytes(str));
-    }
-
-    function decodeStr(b64) {
-      return bluetoothle.bytesToString(bluetoothle.encodedStringToBytes(b64));
-    }
-
+    function encodeStr(str) { return bluetoothle.bytesToEncodedString(bluetoothle.stringToBytes(str)); }
+    function decodeStr(b64) { return bluetoothle.bytesToString(bluetoothle.encodedStringToBytes(b64)); }
     document.addEventListener('deviceready', () => {
-      const permissions = cordova.plugins.permissions;
-
-      if (!window.bluetoothle) {
-        setStatus("Ошибка: BLE модуль не загружен");
-        return;
-      }
-
+      const permissions = window.cordova && cordova.plugins && cordova.plugins.permissions;
+      if (!window.bluetoothle) { setStatus("Ошибка: BLE модуль не загружен"); return; }
       function initPeripheralServer() {
         bluetoothle.initializePeripheral(res => {
           if (res.status === "enabled") {
             bluetoothle.addService(() => {
               const myTag = `HARON:${myProfile.avatar} ${myProfile.name}`;
-              bluetoothle.startAdvertising(() => {}, err => {}, {
-                services: [SERVICE_UUID],
-                service: SERVICE_UUID,
-                name: myTag
-              });
-            }, err => {}, {
+              bluetoothle.startAdvertising(() => {}, () => {}, { services: [SERVICE_UUID], service: SERVICE_UUID, name: myTag });
+            }, () => {}, {
               service: SERVICE_UUID,
-              characteristics: [{
-                uuid: CHAR_UUID,
-                permissions: { read: true, write: true },
-                properties: { read: true, write: true, notify: true, writeWithoutResponse: true }
-              }]
+              characteristics: [{ uuid: CHAR_UUID, permissions: { read: true, write: true }, properties: { read: true, write: true, notify: true, writeWithoutResponse: true } }]
             });
           } else if (res.status === "connected") {
             isServerMode = true;
@@ -167,59 +130,39 @@
             showScreen('chatScreen');
             bluetoothle.stopScan(() => {}, () => {});
           } else if (res.status === "writeRequested") {
-            const text = decodeStr(res.value);
-            addMsg(text, 'peer');
-            bluetoothle.respond(() => {}, () => {}, {
-              requestId: res.requestId,
-              status: "success",
-              value: res.value
-            });
+            addMsg(decodeStr(res.value), 'peer');
+            bluetoothle.respond(() => {}, () => {}, { requestId: res.requestId, status: "success", value: res.value });
           }
-        }, err => {}, { request: true });
+        }, () => {}, { request: true });
       }
-
       function startBleRadar() {
         setStatus("Ищем пользователей Haron рядом...");
         document.getElementById('nearbyList').innerHTML = "";
-
         bluetoothle.initialize(res => {
-          if (res.status !== "enabled") {
-            setStatus("Включите Bluetooth в настройках!");
-            return;
-          }
-
+          if (res.status !== "enabled") { setStatus("Включите Bluetooth в настройках!"); return; }
           initPeripheralServer();
-
           bluetoothle.stopScan(() => {}, () => {});
           bluetoothle.startScan(scanRes => {
             if (scanRes.status === "scanResult") {
               const rawName = scanRes.name || "";
-              if (!rawName.startsWith("HARON:") && (!scanRes.advertisement || !scanRes.advertisement.serviceUuids || !scanRes.advertisement.serviceUuids.includes(SERVICE_UUID))) {
-                return;
-              }
-
+              if (!rawName.startsWith("HARON:") && (!scanRes.advertisement || !scanRes.advertisement.serviceUuids || !scanRes.advertisement.serviceUuids.includes(SERVICE_UUID))) return;
               const displayName = rawName.startsWith("HARON:") ? rawName.replace("HARON:", "") : "Пользователь Haron";
               const list = document.getElementById('nearbyList');
               if (document.getElementById('dev_' + scanRes.address)) return;
-
               const card = document.createElement('div');
               card.className = 'user-card';
               card.id = 'dev_' + scanRes.address;
               card.innerHTML = `<span><b>${displayName}</b></span><button>Написать</button>`;
-              
-              card.querySelector('button').onclick = () => {
+              card.querySelector('button').addEventListener('click', () => {
                 setStatus("Подключаемся к " + displayName + "...");
                 bluetoothle.stopScan(() => {}, () => {});
                 connectToPeer(scanRes.address, displayName);
-              };
+              });
               list.appendChild(card);
             }
-          }, err => {
-            setStatus("Ошибка сканирования: " + JSON.stringify(err));
-          }, { services: [] });
+          }, err => setStatus("Ошибка сканирования: " + JSON.stringify(err)), { services: [] });
         }, { request: true, statusReceiver: false });
       }
-
       function connectToPeer(address, name) {
         bluetoothle.connect(connRes => {
           if (connRes.status === "connected") {
@@ -227,66 +170,46 @@
             peerAddress = address;
             bluetoothle.discover(() => {
               bluetoothle.subscribe(subRes => {
-                if (subRes.status === "subscribedResult") {
-                  addMsg(decodeStr(subRes.value), 'peer');
-                }
-              }, err => {}, { address: address, service: SERVICE_UUID, characteristic: CHAR_UUID });
-
+                if (subRes.status === "subscribedResult") addMsg(decodeStr(subRes.value), 'peer');
+              }, () => {}, { address: address, service: SERVICE_UUID, characteristic: CHAR_UUID });
               document.getElementById('peerTitle').textContent = name;
               document.getElementById('chatBox').innerHTML = "";
               showScreen('chatScreen');
               sendText(`${myProfile.avatar} ${myProfile.name} вошел в чат`);
-            }, err => {}, { address: address });
+            }, () => {}, { address: address });
           } else if (connRes.status === "disconnected") {
-            alert("Собеседник отключился");
             openRadar();
+            setStatus("Собеседник отключился");
           }
-          }, err => {
-setStatus("Не удалось подключиться: " + JSON.stringify(err));
-}, { address: address });
-}
-function sendText(text) {
-const encoded = encodeStr(text);
-if (isServerMode) {
-bluetoothle.notify(() => {}, err => alert("Ошибка отправки"), {
-service: SERVICE_UUID,
-characteristic: CHAR_UUID,
-value: encoded
-});
-} else {
-bluetoothle.write(() => {}, err => alert("Ошибка отправки"), {
-address: peerAddress,
-service: SERVICE_UUID,
-characteristic: CHAR_UUID,
-value: encoded,
-type: "noResponse"
-});
-}
-}
-document.getElementById('scanNearbyBtn').onclick = () => {
-const permsList = [
-permissions.ACCESS_FINE_LOCATION,
-permissions.ACCESS_COARSE_LOCATION,
-"android.permission.BLUETOOTH_SCAN",
-"android.permission.BLUETOOTH_CONNECT",
-"android.permission.BLUETOOTH_ADVERTISE"
-];
-permissions.requestPermissions(permsList, startBleRadar, startBleRadar);
-};
-document.getElementById('sendBtn').onclick = () => {
-const input = document.getElementById('msgInput');
-const text = input.value.trim();
-if (!text || !peerAddress) return;
-sendText(text);
-addMsg(text, 'me');
-input.value = '';
-};
-document.getElementById('leaveChatBtn').onclick = () => {
-if (peerAddress && !isServerMode) {
-bluetoothle.disconnect(() => {}, () => {}, { address: peerAddress });
-}
-peerAddress = null;
-openRadar();
-};
-}, false);
-
+        }, err => setStatus("Не удалось подключиться: " + JSON.stringify(err)), { address: address });
+      }
+      function sendText(text) {
+        const encoded = encodeStr(text);
+        if (isServerMode) {
+          bluetoothle.notify(() => {}, () => setStatus("Ошибка отправки"), { service: SERVICE_UUID, characteristic: CHAR_UUID, value: encoded });
+        } else {
+          bluetoothle.write(() => {}, () => setStatus("Ошибка отправки"), { address: peerAddress, service: SERVICE_UUID, characteristic: CHAR_UUID, value: encoded, type: "noResponse" });
+        }
+      }
+      document.getElementById('scanNearbyBtn').addEventListener('click', () => {
+        if (!permissions) { startBleRadar(); return; }
+        const permsList = [permissions.ACCESS_FINE_LOCATION, permissions.ACCESS_COARSE_LOCATION, "android.permission.BLUETOOTH_SCAN", "android.permission.BLUETOOTH_CONNECT", "android.permission.BLUETOOTH_ADVERTISE"];
+        permissions.requestPermissions(permsList, startBleRadar, startBleRadar);
+      });
+      document.getElementById('sendBtn').addEventListener('click', () => {
+        const input = document.getElementById('msgInput');
+        const text = input.value.trim();
+        if (!text || !peerAddress) return;
+        sendText(text);
+        addMsg(text, 'me');
+        input.value = '';
+      });
+      document.getElementById('leaveChatBtn').addEventListener('click', () => {
+        if (peerAddress && !isServerMode) bluetoothle.disconnect(() => {}, () => {}, { address: peerAddress });
+        peerAddress = null;
+        openRadar();
+      });
+    }, false);
+</script>
+</body>
+</html>
