@@ -1,15 +1,197 @@
-<?xml version='1.0' encoding='utf-8'?>
-<widget id="com.haron.bluetoothchat" version="1.0.0" xmlns="http://w3.org" xmlns:android="http://android.com">
-    <name>Haron</name>
-    <description>Bluetooth Messenger</description>
-    <content src="index.html" />
-    <platform name="android">
-        <config-file parent="/manifest" target="AndroidManifest.xml">
-            <uses-permission android:name="android.permission.BLUETOOTH" />
-            <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" />
-            <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-            <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
-            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-        </config-file>
-    </platform>
-</widget>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Haron</title>
+  <style>
+    body { font-family: sans-serif; background: #1e1e2e; color: #fff; margin: 0; height: 100vh; display: flex; flex-direction: column; }
+    .screen { display: none; flex-direction: column; height: 100%; }
+    .active { display: flex; }
+    
+    /* Экран профиля */
+    #profileScreen { justify-content: center; align-items: center; padding: 20px; gap: 15px; text-align: center; }
+    .avatars { display: flex; gap: 10px; font-size: 32px; margin: 10px 0; }
+    .avatar-opt { padding: 10px; border-radius: 50%; background: #2b2b40; cursor: pointer; border: 2px solid transparent; }
+    .avatar-opt.selected { border-color: #2ecc71; background: #3b3b54; }
+    input, button { padding: 12px; border-radius: 10px; border: none; font-size: 16px; }
+    input { background: #3b3b54; color: #fff; width: 80%; max-width: 300px; }
+    button { background: #4a69bd; color: #fff; font-weight: bold; cursor: pointer; }
+    
+    /* Экран радара */
+    header { background: #2b2b40; padding: 15px; display: flex; justify-content: space-between; align-items: center; }
+    #nearbyList { flex: 1; padding: 15px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
+    .user-card { background: #2b2b40; padding: 15px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; }
+    
+    /* Экран чата */
+    #chatBox { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .msg { padding: 10px 14px; border-radius: 14px; max-width: 75%; word-wrap: break-word; }
+    .me { background: #4a69bd; align-self: flex-end; }
+    .peer { background: #3b3b54; align-self: flex-start; }
+    footer { background: #2b2b40; padding: 10px; display: flex; gap: 8px; }
+    #msgInput { flex: 1; width: auto; max-width: none; }
+    #sendBtn { background: #2ecc71; }
+  </style>
+</head>
+<body>
+
+  <!-- 1. ЭКРАН ПРОФИЛЯ -->
+  <div id="profileScreen" class="screen active">
+    <h2>Создайте профиль</h2>
+    <div class="avatars" id="avatarPicker">
+      <div class="avatar-opt selected">🦊</div>
+      <div class="avatar-opt">🐺</div>
+      <div class="avatar-opt">🐼</div>
+      <div class="avatar-opt">🤖</div>
+      <div class="avatar-opt">👻</div>
+    </div>
+    <input type="text" id="userNameInput" placeholder="Ваше имя...">
+    <button id="saveProfileBtn">Продолжить</button>
+  </div>
+
+  <!-- 2. ЭКРАН ПОИСКА ПОБЛИЗОСТИ -->
+  <div id="radarScreen" class="screen">
+    <header>
+      <span id="myProfileLabel">🦊 Гость</span>
+      <button id="editProfileBtn" style="padding:6px 10px; font-size:13px;">Профиль</button>
+    </header>
+    <div style="padding: 15px; text-align: center;">
+      <button id="scanNearbyBtn" style="width: 100%; background: #2ecc71;">📡 Пользователи поблизости</button>
+      <p id="radarStatus" style="color: #a4b0be; font-size: 14px;">Нажмите кнопку, чтобы найти людей рядом</p>
+    </div>
+    <div id="nearbyList"></div>
+  </div>
+
+  <!-- 3. ЭКРАН ЧАТА -->
+  <div id="chatScreen" class="screen">
+    <header>
+      <span id="peerTitle">Чат</span>
+      <button id="leaveChatBtn" style="background:#e74c3c; padding:6px 12px;">Выйти</button>
+    </header>
+    <div id="chatBox"></div>
+    <footer>
+      <input type="text" id="msgInput" placeholder="Сообщение...">
+      <button id="sendBtn">➤</button>
+    </footer>
+  </div>
+
+  <script src="cordova.js"></script>
+  <script>
+    const SERVICE_ID = "com.haron.nearby.chat";
+    let myProfile = JSON.parse(localStorage.getItem('haron_profile')) || null;
+    let selectedAvatar = "🦊";
+    let activeEndpointId = null;
+
+    function showScreen(id) {
+      document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
+      document.getElementById(id).classList.add('active');
+    }
+
+    // Выбор аватарки
+    document.querySelectorAll('.avatar-opt').forEach(el => {
+      el.onclick = () => {
+        document.querySelectorAll('.avatar-opt').forEach(a => a.classList.remove('selected'));
+        el.classList.add('selected');
+        selectedAvatar = el.textContent;
+      };
+    });
+
+    // Сохранение профиля
+    document.getElementById('saveProfileBtn').onclick = () => {
+      const name = document.getElementById('userNameInput').value.trim();
+      if (!name) return alert("Введите имя!");
+      myProfile = { name: name, avatar: selectedAvatar };
+      localStorage.setItem('haron_profile', JSON.stringify(myProfile));
+      openRadar();
+    };
+
+    document.getElementById('editProfileBtn').onclick = () => showScreen('profileScreen');
+
+    function openRadar() {
+      document.getElementById('myProfileLabel').textContent = `${myProfile.avatar} ${myProfile.name}`;
+      showScreen('radarScreen');
+    }
+
+    if (myProfile) openRadar();
+
+    function addMsg(text, type) {
+      const box = document.getElementById('chatBox');
+      const div = document.createElement('div');
+      div.className = 'msg ' + type;
+      div.textContent = text;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    document.addEventListener('deviceready', () => {
+      const nearby = window.NearbyConnections;
+
+      // Поиск и трансляция себя без сопряжения
+      document.getElementById('scanNearbyBtn').onclick = () => {
+        const myDisplayName = `${myProfile.avatar} ${myProfile.name}`;
+        document.getElementById('radarStatus').textContent = "Поиск устройств рядом... (вы видимы)";
+        document.getElementById('nearbyList').innerHTML = "";
+
+        // Делаем себя видимым для других
+        nearby.startAdvertising(myDisplayName, SERVICE_ID, () => {}, err => {});
+
+        // Ищем других пользователей Haron
+        nearby.startDiscovery(SERVICE_ID, endpoint => {
+          const list = document.getElementById('nearbyList');
+          if (document.getElementById('dev_' + endpoint.endpointId)) return;
+
+          const card = document.createElement('div');
+          card.className = 'user-card';
+          card.id = 'dev_' + endpoint.endpointId;
+          card.innerHTML = `<span><b>${endpoint.endpointName}</b></span><button>Написать</button>`;
+          card.querySelector('button').onclick = () => {
+            document.getElementById('radarStatus').textContent = "Подключение...";
+            nearby.requestConnection(myDisplayName, endpoint.endpointId, () => {}, err => alert("Ошибка: " + err));
+          };
+          list.appendChild(card);
+        }, endpointLost => {
+          const el = document.getElementById('dev_' + endpointLost.endpointId);
+          if (el) el.remove();
+        }, err => {
+          document.getElementById('radarStatus').textContent = "Проверьте Bluetooth и Геолокацию в настройках";
+        });
+      };
+
+      // Входящий запрос на связь (принимаем автоматически)
+      nearby.onConnectionInitiated(info => {
+        nearby.acceptConnection(info.endpointId, () => {
+          activeEndpointId = info.endpointId;
+          document.getElementById('peerTitle').textContent = info.endpointName;
+          document.getElementById('chatBox').innerHTML = "";
+          showScreen('chatScreen');
+          nearby.stopDiscovery();
+          nearby.stopAdvertising();
+        }, err => {});
+      });
+
+      // Получение сообщений
+      nearby.onPayloadReceived(data => {
+        if (data.payload) addMsg(data.payload, 'peer');
+      });
+
+      // Отправка сообщений
+      document.getElementById('sendBtn').onclick = () => {
+        const input = document.getElementById('msgInput');
+        const text = input.value.trim();
+        if (!text || !activeEndpointId) return;
+        nearby.sendPayload(activeEndpointId, text, () => {
+          addMsg(text, 'me');
+          input.value = '';
+        }, err => alert("Связь потеряна"));
+      };
+
+      // Выход из чата
+      document.getElementById('leaveChatBtn').onclick = () => {
+        if (activeEndpointId) nearby.disconnectFromEndpoint(activeEndpointId);
+        activeEndpointId = null;
+        openRadar();
+      };
+    }, false);
+  </script>
+</body>
+</html>
