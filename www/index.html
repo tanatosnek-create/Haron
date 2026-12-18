@@ -1,0 +1,91 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Haron</title>
+  <style>
+    body { font-family: sans-serif; background: #1e1e2e; color: #fff; margin: 0; display: flex; flex-direction: column; height: 100vh; }
+    header { background: #2b2b40; padding: 12px; display: flex; gap: 8px; }
+    select, button, input { padding: 10px; border-radius: 8px; border: none; font-size: 16px; }
+    select { flex: 1; background: #3b3b54; color: #fff; }
+    button { background: #4a69bd; color: #fff; font-weight: bold; }
+    #chat { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
+    .msg { padding: 8px 12px; border-radius: 12px; max-width: 80%; word-wrap: break-word; }
+    .me { background: #4a69bd; align-self: flex-end; }
+    .peer { background: #3b3b54; align-self: flex-start; }
+    .sys { color: #a4b0be; font-size: 13px; text-align: center; }
+    footer { background: #2b2b40; padding: 10px; display: flex; gap: 8px; }
+    input { flex: 1; background: #3b3b54; color: #fff; }
+    #sendBtn { background: #2ecc71; }
+  </style>
+</head>
+<body>
+  <header>
+    <select id="devices"><option value="">Нажмите "Поиск"...</option></select>
+    <button id="scanBtn">Поиск</button>
+    <button id="connBtn">Войти</button>
+  </header>
+  <div id="chat"><div class="sys">Сначала свяжите телефоны в настройках Bluetooth</div></div>
+  <footer>
+    <input type="text" id="msgInput" placeholder="Сообщение...">
+    <button id="sendBtn">➤</button>
+  </footer>
+
+  <script src="cordova.js"></script>
+  <script>
+    const chat = document.getElementById('chat');
+    const devicesSelect = document.getElementById('devices');
+    
+    function addMsg(text, type) {
+      const div = document.createElement('div');
+      div.className = 'msg ' + type;
+      div.textContent = text;
+      chat.appendChild(div);
+      chat.scrollTop = chat.scrollHeight;
+    }
+
+    document.addEventListener('deviceready', () => {
+      // Включаем режим ожидания входящих подключений
+      bluetoothSerial.listen(() => {}, err => {});
+      
+      // Подписка на входящие сообщения
+      bluetoothSerial.subscribe('\n', data => {
+        addMsg(data.trim(), 'peer');
+      });
+
+      document.getElementById('scanBtn').onclick = () => {
+        bluetoothSerial.list(list => {
+          devicesSelect.innerHTML = '';
+          list.forEach(dev => {
+            const opt = document.createElement('option');
+            opt.value = dev.address;
+            opt.textContent = dev.name || dev.address;
+            devicesSelect.appendChild(opt);
+          });
+          addMsg('Список сопряженных устройств обновлен', 'sys');
+        }, err => addMsg('Ошибка поиска: ' + err, 'sys'));
+      };
+
+      document.getElementById('connBtn').onclick = () => {
+        const addr = devicesSelect.value;
+        if (!addr) return;
+        addMsg('Подключение...', 'sys');
+        bluetoothSerial.connect(addr, () => {
+          addMsg('Соединение установлено!', 'sys');
+        }, err => addMsg('Ошибка подключения: ' + err, 'sys'));
+      };
+
+      document.getElementById('sendBtn').onclick = () => {
+        const input = document.getElementById('msgInput');
+        const text = input.value.trim();
+        if (!text) return;
+        bluetoothSerial.write(text + '\n', () => {
+          addMsg(text, 'me');
+          input.value = '';
+        }, err => addMsg('Не отправлено (нет связи)', 'sys'));
+      };
+    }, false);
+  </script>
+</body>
+</html>
