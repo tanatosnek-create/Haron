@@ -9,7 +9,6 @@
     .screen { display: none; flex-direction: column; height: 100%; }
     .active { display: flex; }
     
-    /* Экран профиля */
     #profileScreen { justify-content: center; align-items: center; padding: 20px; gap: 15px; text-align: center; }
     .avatars { display: flex; gap: 10px; font-size: 32px; margin: 10px 0; }
     .avatar-opt { padding: 10px; border-radius: 50%; background: #2b2b40; cursor: pointer; border: 2px solid transparent; }
@@ -18,12 +17,10 @@
     input { background: #3b3b54; color: #fff; width: 80%; max-width: 300px; }
     button { background: #4a69bd; color: #fff; font-weight: bold; cursor: pointer; }
     
-    /* Экран радара */
     header { background: #2b2b40; padding: 15px; display: flex; justify-content: space-between; align-items: center; }
     #nearbyList { flex: 1; padding: 15px; display: flex; flex-direction: column; gap: 10px; overflow-y: auto; }
     .user-card { background: #2b2b40; padding: 15px; border-radius: 12px; display: flex; justify-content: space-between; align-items: center; }
     
-    /* Экран чата */
     #chatBox { flex: 1; padding: 15px; overflow-y: auto; display: flex; flex-direction: column; gap: 8px; }
     .msg { padding: 10px 14px; border-radius: 14px; max-width: 75%; word-wrap: break-word; }
     .me { background: #4a69bd; align-self: flex-end; }
@@ -57,7 +54,7 @@
     </header>
     <div style="padding: 15px; text-align: center;">
       <button id="scanNearbyBtn" style="width: 100%; background: #2ecc71;">📡 Пользователи поблизости</button>
-      <p id="radarStatus" style="color: #a4b0be; font-size: 14px;">Нажмите кнопку, чтобы найти людей рядом</p>
+      <p id="radarStatus" style="color: #a4b0be; font-size: 13px; margin-top: 10px;">Нажмите кнопку для поиска</p>
     </div>
     <div id="nearbyList"></div>
   </div>
@@ -87,7 +84,10 @@
       document.getElementById(id).classList.add('active');
     }
 
-    // Выбор аватарки
+    function setStatus(text) {
+      document.getElementById('radarStatus').textContent = text;
+    }
+
     document.querySelectorAll('.avatar-opt').forEach(el => {
       el.onclick = () => {
         document.querySelectorAll('.avatar-opt').forEach(a => a.classList.remove('selected'));
@@ -96,7 +96,6 @@
       };
     });
 
-    // Сохранение профиля
     document.getElementById('saveProfileBtn').onclick = () => {
       const name = document.getElementById('userNameInput').value.trim();
       if (!name) return alert("Введите имя!");
@@ -125,17 +124,29 @@
 
     document.addEventListener('deviceready', () => {
       const nearby = window.NearbyConnections;
+      const permissions = cordova.plugins.permissions;
 
-      // Поиск и трансляция себя без сопряжения
-      document.getElementById('scanNearbyBtn').onclick = () => {
+      if (!nearby) {
+        setStatus("Ошибка: плагин Nearby не загрузился!");
+        return;
+      }
+
+      function startRadar() {
         const myDisplayName = `${myProfile.avatar} ${myProfile.name}`;
-        document.getElementById('radarStatus').textContent = "Поиск устройств рядом... (вы видимы)";
+        setStatus("Запуск видимости и поиска...");
         document.getElementById('nearbyList').innerHTML = "";
 
-        // Делаем себя видимым для других
-        nearby.startAdvertising(myDisplayName, SERVICE_ID, () => {}, err => {});
+        // Перезапускаем на всякий случай
+        try { nearby.stopAdvertising(); nearby.stopDiscovery(); } catch(e) {}
 
-        // Ищем других пользователей Haron
+        // 1. Делаем себя видимым
+        nearby.startAdvertising(myDisplayName, SERVICE_ID, () => {
+          setStatus("Вы видимы! Ищем собеседников рядом...");
+        }, err => {
+          setStatus("Ошибка видимости: " + JSON.stringify(err));
+        });
+
+        // 2. Ищем других
         nearby.startDiscovery(SERVICE_ID, endpoint => {
           const list = document.getElementById('nearbyList');
           if (document.getElementById('dev_' + endpoint.endpointId)) return;
@@ -145,36 +156,53 @@
           card.id = 'dev_' + endpoint.endpointId;
           card.innerHTML = `<span><b>${endpoint.endpointName}</b></span><button>Написать</button>`;
           card.querySelector('button').onclick = () => {
-            document.getElementById('radarStatus').textContent = "Подключение...";
-            nearby.requestConnection(myDisplayName, endpoint.endpointId, () => {}, err => alert("Ошибка: " + err));
+            setStatus("Подключение к " + endpoint.endpointName + "...");
+            nearby.requestConnection(myDisplayName, endpoint.endpointId, () => {}, err => {
+              setStatus("Ошибка запроса: " + JSON.stringify(err));
+            });
           };
           list.appendChild(card);
         }, endpointLost => {
           const el = document.getElementById('dev_' + endpointLost.endpointId);
           if (el) el.remove();
         }, err => {
-          document.getElementById('radarStatus').textContent = "Проверьте Bluetooth и Геолокацию в настройках";
+          setStatus("Ошибка поиска: " + JSON.stringify(err));
+        });
+      }
+
+      document.getElementById('scanNearbyBtn').onclick = () => {
+        const permsList = [
+          permissions.ACCESS_FINE_LOCATION,
+          permissions.ACCESS_COARSE_LOCATION,
+          "android.permission.BLUETOOTH_SCAN",
+          "android.permission.BLUETOOTH_CONNECT",
+          "android.permission.BLUETOOTH_ADVERTISE",
+          "android.permission.NEARBY_WIFI_DEVICES"
+        ];
+        // Системный запрос всех разрешений перед поиском
+        permissions.requestPermissions(permsList, () => {
+          startRadar();
+        }, () => {
+          startRadar();
         });
       };
 
-      // Входящий запрос на связь (принимаем автоматически)
       nearby.onConnectionInitiated(info => {
         nearby.acceptConnection(info.endpointId, () => {
           activeEndpointId = info.endpointId;
           document.getElementById('peerTitle').textContent = info.endpointName;
           document.getElementById('chatBox').innerHTML = "";
           showScreen('chatScreen');
-          nearby.stopDiscovery();
-          nearby.stopAdvertising();
-        }, err => {});
+          try { nearby.stopDiscovery(); nearby.stopAdvertising(); } catch(e) {}
+        }, err => {
+          setStatus("Ошибка приема: " + JSON.stringify(err));
+        });
       });
 
-      // Получение сообщений
       nearby.onPayloadReceived(data => {
         if (data.payload) addMsg(data.payload, 'peer');
       });
 
-      // Отправка сообщений
       document.getElementById('sendBtn').onclick = () => {
         const input = document.getElementById('msgInput');
         const text = input.value.trim();
@@ -185,7 +213,6 @@
         }, err => alert("Связь потеряна"));
       };
 
-      // Выход из чата
       document.getElementById('leaveChatBtn').onclick = () => {
         if (activeEndpointId) nearby.disconnectFromEndpoint(activeEndpointId);
         activeEndpointId = null;
