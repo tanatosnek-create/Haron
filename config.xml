@@ -1,9 +1,5 @@
-### 2. Файл `config.xml`
-*(В корне репозитория. Прописывает все необходимые права для BLE и современных версий Android).*
-
-```xml
 <?xml version='1.0' encoding='utf-8'?>
-<widget id="com.haron.bluetoothchat" version="1.4.0" xmlns="http://www.w3.org/ns/widgets" xmlns:android="http://schemas.android.com/apk/res/android">
+<widget id="com.haron.bluetoothchat" version="1.4.0" xmlns="http://w3.org" xmlns:android="http://android.com">
     <name>Haron</name>
     <description>Bluetooth Low Energy Messenger</description>
     <content src="index.html" />
