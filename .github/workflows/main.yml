@@ -20,7 +20,7 @@ jobs:
           cp -r www/* build_app/www/
           cp config.xml build_app/config.xml
           cd build_app
-          cordova plugin add cordova-plugin-bluetooth-serial
+          cordova plugin add cordova-plugin-nearby-connections
           cordova platform add android
           cordova build android
       - name: Upload APK
