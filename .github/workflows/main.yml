@@ -110,7 +110,7 @@ jobs:
                 if (body.includes('<intent-filter') && !/android:exported=/.test(attrs)) {
                   attrs += ' android:exported="false"';
                 }
-                return `<${tag}${attrs}>${body}</${tag}>`;
+                return '<' + tag + attrs + '>' + body + '</' + tag + '>';
               });
 
               fs.writeFileSync(p, content, 'utf8');
