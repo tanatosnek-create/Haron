@@ -68,13 +68,13 @@
 
   <script src="cordova.js"></script>
   <script>
-    // --- Полные 128-битные UUID ---
+    // Полные 128-битные UUID для BLE-сервиса и характеристики
     const SERVICE_UUID = "0000FFE0-0000-1000-8000-00805F9B34FB";
     const CHAR_UUID    = "0000FFE1-0000-1000-8000-00805F9B34FB";
 
-    const CHUNK_SIZE = 10;      // base64-символов на один BLE-пакет
-    const CHUNK_DELAY = 40;     // мс между пакетами
-    const MAX_CHUNKS  = 20;     // защита от слишком длинных сообщений
+    const CHUNK_SIZE = 10;   // base64-символов на BLE-пакет
+    const CHUNK_DELAY = 40;  // задержка между пакетами, мс
+    const MAX_CHUNKS  = 20;  // ограничение длины сообщения
 
     let myProfile = null;
     try { myProfile = JSON.parse(localStorage.getItem('haron_profile')); } catch (e) {}
@@ -87,12 +87,10 @@
     let peripheralInited = false;
     let serviceAdded = false;
     let isAdvertising = false;
-    let isScanning = false;
 
-    // Буфер сборки входящих фрагментов (base64-строки)
+    // Буфер сборки входящих фрагментов
     const receiveBuffer = { parts: null, total: 0 };
 
-    // ---------- UI helpers ----------
     function showScreen(id) {
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
       document.getElementById(id).classList.add('active');
@@ -110,7 +108,6 @@
       box.scrollTop = box.scrollHeight;
     }
 
-    // ---------- Base64 helpers ----------
     function bytesToB64(str) {
       return bluetoothle.bytesToEncodedString(bluetoothle.stringToBytes(str));
     }
@@ -118,7 +115,6 @@
       return bluetoothle.bytesToString(bluetoothle.encodedStringToBytes(b64));
     }
 
-    // ---------- Профиль ----------
     function openProfileScreen() {
       document.getElementById('userNameInput').value = myProfile ? myProfile.name : '';
       selectedAvatar = myProfile && myProfile.avatar ? myProfile.avatar : "🦊";
@@ -156,8 +152,7 @@
 
     if (myProfile && myProfile.name) openRadar();
 
-    // ---------- Фрагментация ----------
-    // Формат пакета: #<idx>/<total>#<b64chunk>
+    // Фрагментация сообщений (формат пакета: #idx/total#<b64>)
     function sendMessage(text) {
       const fullB64 = bytesToB64(text);
       if (!fullB64) return;
@@ -186,7 +181,6 @@
     function handleIncomingPacket(packet) {
       const m = packet.match(/^#(\d+)\/(\d+)#([\s\S]*)$/);
       if (!m) {
-        // Старый формат без заголовка — обработать как готовое сообщение
         return processFullB64(packet);
       }
       const idx = parseInt(m[1], 10);
@@ -216,13 +210,12 @@
       try {
         text = b64ToBytesText(fullB64);
       } catch (e) {
-        text = fullB64; // fallback, если пришло не base64
+        text = fullB64;
       }
       if (!text) return;
 
       if (text.startsWith("NAME:")) {
         document.getElementById('peerTitle').textContent = text.slice(5);
-        // Сервер должен ответить своим именем
         if (isServerMode) {
           sendMessage(`NAME:${myProfile.avatar} ${myProfile.name}`);
         }
@@ -231,7 +224,6 @@
       }
     }
 
-    // ---------- Низкоуровневая отправка ----------
     function sendRawPacket(packet) {
       if (!peerAddress) return;
       const encoded = bytesToB64(packet);
@@ -256,7 +248,6 @@
       }
     }
 
-    // ---------- Инициализация BLE ----------
     function ensureBleInit(cb) {
       if (bleInited) { cb(); return; }
       bluetoothle.initialize(
@@ -281,7 +272,6 @@
         { request: true }
       );
       peripheralInited = true;
-      // addService вызовем отдельно — после того как adapter поднялся
       setTimeout(cb, 400);
     }
 
@@ -366,13 +356,11 @@
         err => setStatus("Ошибка сканирования: " + JSON.stringify(err)),
         { services: [SERVICE_UUID], scanMode: 2 }
       );
-      isScanning = true;
     }
 
-    // ---------- Periferal events ----------
     function onPeripheralEvent(res) {
       if (res.status === "enabled") {
-        // готово принимать подключения, но сервис уже добавлен отдельно
+        // готово
       } else if (res.status === "connected") {
         isServerMode = true;
         peerAddress = res.address;
@@ -390,7 +378,6 @@
           openRadar();
           setStatus("Собеседник отключился");
         }
-        // снова стать видимым
         startAdvertising();
       } else if (res.status === "writeRequested") {
         const packet = b64ToBytesText(res.value);
@@ -405,7 +392,6 @@
       }
     }
 
-    // ---------- Client connect ----------
     function connectToPeer(address, name) {
       bluetoothle.connect(
         connRes => {
@@ -417,7 +403,6 @@
                 bluetoothle.subscribe(
                   subRes => {
                     if (subRes.status === "subscribed") {
-                      // Подписка активна — отправляем имя
                       sendMessage(`NAME:${myProfile.avatar} ${myProfile.name}`);
                     } else if (subRes.status === "subscribedResult") {
                       const packet = b64ToBytesText(subRes.value);
@@ -446,7 +431,6 @@
       );
     }
 
-    // ---------- Кнопки ----------
     document.getElementById('scanNearbyBtn').addEventListener('click', () => {
       const perms = window.cordova && cordova.plugins && cordova.plugins.permissions;
 
@@ -491,11 +475,9 @@
       receiveBuffer.parts = null;
       receiveBuffer.total = 0;
       openRadar();
-      // снова включить видимость
       startAdvertising();
     });
 
-    // ---------- Cordova ready ----------
     document.addEventListener('deviceready', () => {
       if (!window.bluetoothle) {
         setStatus("Ошибка: BLE модуль не загружен");
