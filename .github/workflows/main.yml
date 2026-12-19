@@ -42,31 +42,13 @@ jobs:
           echo "=== Подготовка Android ==="
           cordova prepare android
 
-          echo "=== Принудительное добавление зеркал Maven во все build.gradle ==="
-          python3 - <<'PY'
-          import pathlib, re
-          mirrors = """
-              maven { url 'https://maven.aliyun.com/repository/google' }
-              maven { url 'https://maven.aliyun.com/repository/public' }
-              maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
-          """
-          for path in pathlib.Path('platforms/android').rglob('build.gradle'):
-              text = path.read_text()
-              new_text = re.sub(r'(repositories\s*\{)', r'\1' + mirrors, text)
-              if new_text != text:
-                  path.write_text(new_text)
-                  print(f'Patched: {path}')
-          PY
-
           BUILD_DIR="$(pwd)"
 
-          echo "=== Генерация Gradle Wrapper 8.7 в изолированной папке ==="
+          echo "=== Генерация Gradle Wrapper 8.7 ==="
           rm -rf /tmp/gradle-wrapper-gen
           mkdir -p /tmp/gradle-wrapper-gen
           cd /tmp/gradle-wrapper-gen
-          cat > settings.gradle <<'EOF'
-          rootProject.name = 'wrapper-gen'
-          EOF
+          echo "rootProject.name = 'wrapper-gen'" > settings.gradle
           gradle wrapper --gradle-version 8.7
           cd "$BUILD_DIR"
 
@@ -76,51 +58,116 @@ jobs:
           cp /tmp/gradle-wrapper-gen/gradlew.bat platforms/android/gradlew.bat 2>/dev/null || true
           chmod +x platforms/android/gradlew
 
-          echo "=== Патч манифестов и namespace для AGP 8 ==="
-          node -e '
-          const fs = require("fs");
-          const path = require("path");
-          function patchDir(dir) {
+          echo "=== Патч Maven, манифестов, namespace и разрешений ==="
+          node <<'NODE'
+          const fs = require('fs');
+          const path = require('path');
+
+          const mirrors = [
+            "    maven { url 'https://maven.aliyun.com/repository/google' }",
+            "    maven { url 'https://maven.aliyun.com/repository/public' }",
+            "    maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }"
+          ].join('\n');
+
+          function walk(dir, cb) {
             if (!fs.existsSync(dir)) return;
             for (const f of fs.readdirSync(dir)) {
               const p = path.join(dir, f);
-              if (fs.statSync(p).isDirectory()) patchDir(p);
-              else if (p.endsWith("AndroidManifest.xml")) {
-                let content = fs.readFileSync(p, "utf8");
-                const m = content.match(/package="([^"]+)"/);
-                if (m) {
-                  const pkg = m[1];
-                  fs.writeFileSync(p, content.replace(/ package="[^"]*"/g, ""), "utf8");
-                  let cur = path.dirname(p);
-                  while (cur !== path.dirname(cur)) {
-                    const gradle = path.join(cur, "build.gradle");
-                    if (fs.existsSync(gradle)) {
-                      let g = fs.readFileSync(gradle, "utf8");
-                      if (!g.includes("namespace")) {
-                        g = g.replace(/android\s*\{/, `android {\n    namespace "${pkg}"`);
-                        fs.writeFileSync(gradle, g, "utf8");
-                      }
-                      break;
-                    }
-                    cur = path.dirname(cur);
+              if (fs.statSync(p).isDirectory()) walk(p, cb);
+              else cb(p);
+            }
+          }
+
+          walk('platforms/android', (p) => {
+            if (p.endsWith('build.gradle')) {
+              let text = fs.readFileSync(p, 'utf8');
+              const newText = text.replace(/(repositories\s*\{)/g, '$1\n' + mirrors);
+              if (newText !== text) fs.writeFileSync(p, newText, 'utf8');
+            }
+          });
+
+          function findGradle(manifestPath) {
+            let cur = path.dirname(manifestPath);
+            while (cur && cur !== path.dirname(cur)) {
+              const g = path.join(cur, 'build.gradle');
+              if (fs.existsSync(g)) return g;
+              cur = path.dirname(cur);
+            }
+            return null;
+          }
+
+          function patchManifests(root) {
+            walk(root, (p) => {
+              if (!p.endsWith('AndroidManifest.xml')) return;
+              let content = fs.readFileSync(p, 'utf8');
+              let pkg = null;
+              const m = content.match(/package="([^"]+)"/);
+              if (m) pkg = m[1];
+
+              content = content.replace(/\s+package="[^"]*"/g, '');
+
+              content = content.replace(/<(activity|service|receiver|provider)([^>]*)>([\s\S]*?)<\/\1>/g, (full, tag, attrs, body) => {
+                if (body.includes('<intent-filter') && !/android:exported=/.test(attrs)) {
+                  attrs += ' android:exported="false"';
+                }
+                return `<${tag}${attrs}>${body}</${tag}>`;
+              });
+
+              fs.writeFileSync(p, content, 'utf8');
+
+              if (pkg) {
+                const gradle = findGradle(p);
+                if (gradle) {
+                  let g = fs.readFileSync(gradle, 'utf8');
+                  if (!g.includes('namespace')) {
+                    g = g.replace(/android\s*\{/, 'android {\n    namespace "' + pkg + '"');
+                    fs.writeFileSync(gradle, g, 'utf8');
                   }
                 }
               }
-            }
+            });
           }
-          ["platforms/android", "plugins"].forEach(patchDir);
-          '
 
-          echo "=== Диагностика: проверка слияния манифестов ==="
-          cd platforms/android
-          ./gradlew :app:processDebugMainManifest --stacktrace > /tmp/manifest_merge.log 2>&1 || true
-          if grep -q "FAILED" /tmp/manifest_merge.log; then
-            echo "--- ОШИБКА СЛИЯНИЯ МАНИФЕСТОВ ---"
-            grep -A 5 -B 2 "FAILED" /tmp/manifest_merge.log | tail -n 30
-          fi
+          patchManifests('plugins');
+          patchManifests('platforms/android');
+
+          const mainManifest = 'platforms/android/app/src/main/AndroidManifest.xml';
+          if (fs.existsSync(mainManifest)) {
+            let content = fs.readFileSync(mainManifest, 'utf8');
+
+            if (!content.includes('xmlns:tools=')) {
+              content = content.replace('<manifest', '<manifest xmlns:tools="http://schemas.android.com/tools"');
+            }
+
+            const perms = [
+              '    <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />',
+              '    <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />',
+              '    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />',
+              '    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />',
+              '    <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />'
+            ].join('\n');
+
+            if (!content.includes('android.permission.BLUETOOTH_CONNECT')) {
+              content = content.replace('<application', perms + '\n    <application');
+            }
+
+            content = content.replace(/(<activity[^>]*android:name="MainActivity"[^>]*)(>)/, (full, attrs, end) => {
+              if (/android:exported=/.test(attrs)) {
+                return attrs.replace(/android:exported="[^"]*"/, 'android:exported="true"') + end;
+              }
+              return attrs + ' android:exported="true"' + end;
+            });
+
+            fs.writeFileSync(mainManifest, content, 'utf8');
+          }
+          NODE
 
           echo "=== Сборка APK ==="
-          ./gradlew assembleDebug --refresh-dependencies --stacktrace
+          cd platforms/android
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
