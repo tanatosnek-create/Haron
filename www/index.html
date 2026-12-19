@@ -177,7 +177,7 @@
       );
     }
 
-    // ================= ЧАТ: открытие и отправка =================
+    // ================= ЧАТ =================
     function openChatWithPeer(address, name) {
       peerAddress = address;
       peerName = name;
@@ -191,8 +191,8 @@
       addMsg("Подключение к собеседнику...", "system");
       showScreen('chatScreen');
 
-      // Останавливаем поиск и рекламу, затем подключаемся
-      bluetoothle.stopScan(() => {
+      // Останавливаем сканирование и рекламу перед подключением
+      const afterStopScan = () => {
         isScanning = false;
         stopAdvertising(() => {
           setTimeout(() => {
@@ -200,15 +200,9 @@
             doConnect(address, name);
           }, 400);
         });
-      }, () => {
-        isScanning = false;
-        stopAdvertising(() => {
-          setTimeout(() => {
-            connectRetryCount = 0;
-            doConnect(address, name);
-          }, 400);
-        });
-      });
+      };
+
+      bluetoothle.stopScan(afterStopScan, afterStopScan);
     }
 
     function markConnected() {
@@ -223,7 +217,7 @@
       }
     }
 
-    // ================= Фрагментация сообщений =================
+    // ================= Фрагментация =================
     function sendMessage(text) {
       const fullB64 = bytesToB64(text);
       if (!fullB64) return;
@@ -394,9 +388,10 @@
           if (cb) cb();
         },
         {
-          services: [SERVICE_UUID],
+          service: SERVICE_UUID,      // обязательно для Android
+          services: [SERVICE_UUID],   // для совместимости
           includeDeviceName: false,
-          mode: "lowLatency",
+          mode: "balanced",
           connectable: true
         }
       );
@@ -413,6 +408,21 @@
       );
     }
 
+    function isHaronDevice(scanRes) {
+      if (!scanRes) return false;
+      if (scanRes.name && /haron/i.test(scanRes.name)) return true;
+
+      const adv = scanRes.advertisement;
+      if (adv && Array.isArray(adv.serviceUuids) && adv.serviceUuids.length > 0) {
+        return adv.serviceUuids.some(u => String(u).toLowerCase().includes('ffe0'));
+      }
+      if (Array.isArray(scanRes.services) && scanRes.services.length > 0) {
+        return scanRes.services.some(u => String(u).toLowerCase().includes('ffe0'));
+      }
+      // Если advertisement отсутствует, не отбрасываем устройство
+      return true;
+    }
+
     function startScanning() {
       document.getElementById('nearbyList').innerHTML = "";
       setStatus("Сканирование...");
@@ -422,8 +432,11 @@
         bluetoothle.startScan(
           scanRes => {
             if (scanRes.status === "scanResult") {
+              if (!isHaronDevice(scanRes)) return;
+
               const list = document.getElementById('nearbyList');
               if (document.getElementById('dev_' + scanRes.address)) return;
+
               const shortId = scanRes.address ? scanRes.address.slice(-4) : "0000";
               const displayName = `👤 Пользователь Haron (${shortId})`;
               const card = document.createElement('div');
@@ -439,14 +452,14 @@
             }
           },
           err => setStatus("Ошибка сканирования: " + JSON.stringify(err)),
-          { services: [SERVICE_UUID], scanMode: 1 }
+          { services: [], scanMode: 2 }
         );
       };
 
       bluetoothle.stopScan(doStart, doStart);
     }
 
-    // ================= Периферия (принимающая сторона) =================
+    // ================= Периферия =================
     function onPeripheralEvent(res) {
       if (res.status === "enabled") {
         // готово
@@ -466,7 +479,7 @@
             startAdvertising();
             setStatus("Соединение не завершено, снова ищем...");
           }
-        }, 20000);
+        }, 15000);
 
       } else if (res.status === "disconnected") {
         if (peripheralConnectTimer) {
@@ -514,7 +527,7 @@
       }
     }
 
-    // ================= Центральное устройство (подключение) =================
+    // ================= Подключение (клиент) =================
     function failConnectAndReset(address, message) {
       addMsg(message, "system");
       isConnected = false;
@@ -537,29 +550,32 @@
 
             bluetoothle.stopScan(() => { isScanning = false; }, () => { isScanning = false; });
 
-            bluetoothle.discover(
-              () => {
-                bluetoothle.subscribe(
-                  subRes => {
-                    if (subRes.status === "subscribed") {
-                      markConnected();
-                      sendMessage(`NAME:${myProfile.avatar} ${myProfile.name}`);
-                    } else if (subRes.status === "subscribedResult") {
-                      const packet = b64ToBytesText(subRes.value);
-                      handleIncomingPacket(packet);
-                    }
-                  },
-                  err => {
-                    failConnectAndReset(address, "Ошибка подписки: " + JSON.stringify(err));
-                  },
-                  { address: address, service: SERVICE_UUID, characteristic: CHAR_UUID }
-                );
-              },
-              err => {
-                failConnectAndReset(address, "Ошибка discover: " + JSON.stringify(err));
-              },
-              { address: address, clearCache: true }
-            );
+            setTimeout(() => {
+              bluetoothle.discover(
+                () => {
+                  bluetoothle.subscribe(
+                    subRes => {
+                      if (subRes.status === "subscribed") {
+                        markConnected();
+                        sendMessage(`NAME:${myProfile.avatar} ${myProfile.name}`);
+                      } else if (subRes.status === "subscribedResult") {
+                        const packet = b64ToBytesText(subRes.value);
+                        handleIncomingPacket(packet);
+                      }
+                    },
+                    err => {
+                      failConnectAndReset(address, "Ошибка подписки: " + JSON.stringify(err));
+                    },
+                    { address: address, service: SERVICE_UUID, characteristic: CHAR_UUID }
+                  );
+                },
+                err => {
+                  failConnectAndReset(address, "Ошибка discover: " + JSON.stringify(err));
+                },
+                { address: address, clearCache: true }
+              );
+            }, 300);
+
           } else if (connRes.status === "disconnected") {
             failConnectAndReset(address, "Собеседник отключился");
           }
