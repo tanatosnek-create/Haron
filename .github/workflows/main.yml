@@ -46,8 +46,15 @@ jobs:
           BUILD_DIR="$(pwd)"
 
           echo "=== Генерация Gradle Wrapper 8.7 в изолированной папке ==="
+          rm -rf /tmp/gradle-wrapper-gen
           mkdir -p /tmp/gradle-wrapper-gen
           cd /tmp/gradle-wrapper-gen
+
+          # Создаём минимальный settings.gradle, чтобы Gradle считал папку проектом
+          cat > settings.gradle <<'EOF'
+          rootProject.name = 'wrapper-gen'
+          EOF
+
           gradle wrapper --gradle-version 8.7
           cd "$BUILD_DIR"
 
@@ -62,14 +69,6 @@ jobs:
           node -e '
           const fs = require("fs");
           const path = require("path");
-          function walk(dir, cb) {
-            if (!fs.existsSync(dir)) return;
-            for (const f of fs.readdirSync(dir)) {
-              const p = path.join(dir, f);
-              if (fs.statSync(p).isDirectory()) walk(p, cb);
-              else cb(p);
-            }
-          }
           function patchDir(dir) {
             if (!fs.existsSync(dir)) return;
             for (const f of fs.readdirSync(dir)) {
