@@ -34,7 +34,6 @@ jobs:
 
           echo "=== Добавление платформы Android ==="
           cordova platform add android@13.0.0
-          cordova platform list
 
           echo "=== Добавление плагинов ==="
           cordova plugin add cordova-plugin-bluetoothle@6.7.4
@@ -43,29 +42,28 @@ jobs:
           echo "=== Подготовка Android ==="
           cordova prepare android
 
+          echo "=== Очистка кэша сборки ==="
+          cordova clean android
+
           BUILD_DIR="$(pwd)"
 
           echo "=== Генерация Gradle Wrapper 8.7 в изолированной папке ==="
           rm -rf /tmp/gradle-wrapper-gen
           mkdir -p /tmp/gradle-wrapper-gen
           cd /tmp/gradle-wrapper-gen
-
-          # Создаём минимальный settings.gradle, чтобы Gradle считал папку проектом
           cat > settings.gradle <<'EOF'
           rootProject.name = 'wrapper-gen'
           EOF
-
           gradle wrapper --gradle-version 8.7
           cd "$BUILD_DIR"
 
-          # Копируем сгенерированный wrapper в platforms/android
           rm -rf platforms/android/gradle
           cp -r /tmp/gradle-wrapper-gen/gradle platforms/android/gradle
           cp /tmp/gradle-wrapper-gen/gradlew platforms/android/gradlew
           cp /tmp/gradle-wrapper-gen/gradlew.bat platforms/android/gradlew.bat 2>/dev/null || true
           chmod +x platforms/android/gradlew
 
-          echo "=== Патч манифестов для AGP 8 (удаление package, добавление namespace) ==="
+          echo "=== Патч манифестов для AGP 8 ==="
           node -e '
           const fs = require("fs");
           const path = require("path");
@@ -100,8 +98,11 @@ jobs:
           ["platforms/android", "plugins"].forEach(patchDir);
           '
 
-          echo "=== Сборка APK ==="
+          echo "=== Проверка слияния манифестов (диагностика) ==="
           cd platforms/android
+          ./gradlew :app:processDebugMainManifest --stacktrace || true
+
+          echo "=== Сборка APK ==="
           ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
