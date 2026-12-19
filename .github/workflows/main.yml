@@ -1,3 +1,24 @@
+name: Build Android APK
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Install Cordova, prepare Android and build APK
         run: |
           set -e
@@ -22,16 +43,19 @@
           echo "=== Подготовка Android ==="
           cordova prepare android
 
-          echo "=== Генерация Gradle Wrapper 8.7 в отдельной папке ==="
+          BUILD_DIR="$(pwd)"
+
+          echo "=== Генерация Gradle Wrapper 8.7 в изолированной папке ==="
           mkdir -p /tmp/gradle-wrapper-gen
           cd /tmp/gradle-wrapper-gen
           gradle wrapper --gradle-version 8.7
-          cd - > /dev/null
+          cd "$BUILD_DIR"
 
-          # Копируем сгенерированный wrapper в проект
-          cp -r /tmp/gradle-wrapper-gen/gradle platforms/android/
-          cp /tmp/gradle-wrapper-gen/gradlew platforms/android/
-          cp /tmp/gradle-wrapper-gen/gradlew.bat platforms/android/ 2>/dev/null || true
+          # Копируем сгенерированный wrapper в platforms/android
+          rm -rf platforms/android/gradle
+          cp -r /tmp/gradle-wrapper-gen/gradle platforms/android/gradle
+          cp /tmp/gradle-wrapper-gen/gradlew platforms/android/gradlew
+          cp /tmp/gradle-wrapper-gen/gradlew.bat platforms/android/gradlew.bat 2>/dev/null || true
           chmod +x platforms/android/gradlew
 
           echo "=== Патч манифестов для AGP 8 (удаление package, добавление namespace) ==="
@@ -46,26 +70,35 @@
               else cb(p);
             }
           }
-          ["platforms/android", "plugins"].forEach(root => {
-            walk(root, (p) => {
-              if (p.endsWith("AndroidManifest.xml")) {
+          function patchDir(dir) {
+            if (!fs.existsSync(dir)) return;
+            for (const f of fs.readdirSync(dir)) {
+              const p = path.join(dir, f);
+              if (fs.statSync(p).isDirectory()) patchDir(p);
+              else if (p.endsWith("AndroidManifest.xml")) {
                 let content = fs.readFileSync(p, "utf8");
                 const m = content.match(/package="([^"]+)"/);
                 if (m) {
                   const pkg = m[1];
                   fs.writeFileSync(p, content.replace(/ package="[^"]*"/g, ""), "utf8");
-                  const gradle = path.join(path.dirname(path.dirname(p)), "build.gradle");
-                  if (fs.existsSync(gradle)) {
-                    let g = fs.readFileSync(gradle, "utf8");
-                    if (!g.includes("namespace")) {
-                      g = g.replace(/android\s*\{/, `android {\n    namespace "${pkg}"`);
-                      fs.writeFileSync(gradle, g, "utf8");
+                  let cur = path.dirname(p);
+                  while (cur !== path.dirname(cur)) {
+                    const gradle = path.join(cur, "build.gradle");
+                    if (fs.existsSync(gradle)) {
+                      let g = fs.readFileSync(gradle, "utf8");
+                      if (!g.includes("namespace")) {
+                        g = g.replace(/android\s*\{/, `android {\n    namespace "${pkg}"`);
+                        fs.writeFileSync(gradle, g, "utf8");
+                      }
+                      break;
                     }
+                    cur = path.dirname(cur);
                   }
                 }
               }
-            });
-          });
+            }
+          }
+          ["platforms/android", "plugins"].forEach(patchDir);
           '
 
           echo "=== Сборка APK ==="
