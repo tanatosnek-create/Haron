@@ -42,8 +42,12 @@ jobs:
           echo "=== Подготовка Android ==="
           cordova prepare android
 
-          echo "=== Очистка кэша сборки ==="
-          cordova clean android
+          # КЛЮЧЕВОЙ ШАГ: Очистка сгенерированного манифеста
+          echo "=== Очистка сгенерированного AndroidManifest.xml ==="
+          rm -f platforms/android/app/src/main/AndroidManifest.xml
+
+          echo "=== Повторная подготовка Android (создаст чистый манифест) ==="
+          cordova prepare android
 
           BUILD_DIR="$(pwd)"
 
@@ -98,11 +102,8 @@ jobs:
           ["platforms/android", "plugins"].forEach(patchDir);
           '
 
-          echo "=== Проверка слияния манифестов (диагностика) ==="
-          cd platforms/android
-          ./gradlew :app:processDebugMainManifest --stacktrace || true
-
           echo "=== Сборка APK ==="
+          cd platforms/android
           ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
