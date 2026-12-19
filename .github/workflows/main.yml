@@ -45,30 +45,18 @@ jobs:
           echo "=== Принудительное добавление зеркал Maven во все build.gradle ==="
           python3 - <<'PY'
           import pathlib, re
-
           mirrors = """
               maven { url 'https://maven.aliyun.com/repository/google' }
               maven { url 'https://maven.aliyun.com/repository/public' }
               maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
           """
-
-          root = pathlib.Path('platforms/android')
-          for path in root.rglob('build.gradle'):
+          for path in pathlib.Path('platforms/android').rglob('build.gradle'):
               text = path.read_text()
-              # Вставляем зеркала в начало каждого блока repositories { ... }
-              # (включая buildscript и allprojects)
-              new_text = re.sub(
-                  r'(repositories\s*\{)',
-                  r'\1' + mirrors,
-                  text
-              )
+              new_text = re.sub(r'(repositories\s*\{)', r'\1' + mirrors, text)
               if new_text != text:
                   path.write_text(new_text)
                   print(f'Patched: {path}')
           PY
-
-          echo "=== Проверка содержимого корневого build.gradle ==="
-          head -n 40 platforms/android/build.gradle
 
           BUILD_DIR="$(pwd)"
 
@@ -88,7 +76,7 @@ jobs:
           cp /tmp/gradle-wrapper-gen/gradlew.bat platforms/android/gradlew.bat 2>/dev/null || true
           chmod +x platforms/android/gradlew
 
-          echo "=== Патч манифестов для AGP 8 (удаление package, добавление namespace) ==="
+          echo "=== Патч манифестов и namespace для AGP 8 ==="
           node -e '
           const fs = require("fs");
           const path = require("path");
@@ -123,8 +111,15 @@ jobs:
           ["platforms/android", "plugins"].forEach(patchDir);
           '
 
-          echo "=== Сборка APK ==="
+          echo "=== Диагностика: проверка слияния манифестов ==="
           cd platforms/android
+          ./gradlew :app:processDebugMainManifest --stacktrace > /tmp/manifest_merge.log 2>&1 || true
+          if grep -q "FAILED" /tmp/manifest_merge.log; then
+            echo "--- ОШИБКА СЛИЯНИЯ МАНИФЕСТОВ ---"
+            grep -A 5 -B 2 "FAILED" /tmp/manifest_merge.log | tail -n 30
+          fi
+
+          echo "=== Сборка APK ==="
           ./gradlew assembleDebug --refresh-dependencies --stacktrace
 
       - name: Upload APK
