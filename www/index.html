@@ -76,29 +76,22 @@
     const CHUNK_DELAY = 45;
     const MAX_CHUNKS  = 20;
 
+    const CHAT_PREFIX = "haron_chat_";
+    const PEERS_KEY   = "haron_known_peers";
+
     let myProfile = null;
     try { myProfile = JSON.parse(localStorage.getItem('haron_profile')); } catch (e) {}
 
-    let chats = {};
-    try { chats = JSON.parse(localStorage.getItem('haron_chats')) || {}; } catch (e) { chats = {}; }
-
     let knownPeers = {};
-    try { knownPeers = JSON.parse(localStorage.getItem('haron_known_peers')) || {}; } catch (e) { knownPeers = {}; }
-
-    function saveChats() {
-      try { localStorage.setItem('haron_chats', JSON.stringify(chats)); } catch (e) {}
-    }
-    function saveKnownPeers() {
-      try { localStorage.setItem('haron_known_peers', JSON.stringify(knownPeers)); } catch (e) {}
-    }
+    try { knownPeers = JSON.parse(localStorage.getItem(PEERS_KEY)) || {}; } catch (e) {}
 
     let selectedAvatar = "🦊";
-    let currentChatKey = null;
     let peerAddress = null;
     let peerName = "Собеседник";
     let isServerMode = false;
     let isConnected = false;
     let isConnecting = false;
+    let isResetting = false;
 
     let bleInited = false;
     let peripheralInited = false;
@@ -112,7 +105,7 @@
     let connectTimeoutTimer = null;
     let connectRetryCount = 0;
 
-    let pendingNameSent = false;
+    let pendingMessages = [];
     const receiveBuffer = { parts: null, total: 0 };
     const closingAddresses = new Set();
 
@@ -132,67 +125,59 @@
       }[c]));
     }
 
+    function savePeers() {
+      try { localStorage.setItem(PEERS_KEY, JSON.stringify(knownPeers)); } catch (e) {}
+    }
+
+    function getChatHistory(address) {
+      if (!address) return [];
+      try {
+        return JSON.parse(localStorage.getItem(CHAT_PREFIX + address)) || [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    function saveChatMessage(address, type, text) {
+      if (!address || (type !== 'me' && type !== 'peer')) return;
+      const history = getChatHistory(address);
+      history.push({ type, text, ts: Date.now() });
+      if (history.length > 200) history.splice(0, history.length - 200);
+      try { localStorage.setItem(CHAT_PREFIX + address, JSON.stringify(history)); } catch (e) {}
+    }
+
+    function renderHistory(address) {
+      const box = document.getElementById('chatBox');
+      box.innerHTML = "";
+      const history = getChatHistory(address);
+      history.forEach(item => {
+        const div = document.createElement('div');
+        div.className = 'msg ' + item.type;
+        div.textContent = item.text;
+        box.appendChild(div);
+      });
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function addMsg(text, type, persist = true) {
+      const box = document.getElementById('chatBox');
+      const div = document.createElement('div');
+      div.className = 'msg ' + type;
+      div.textContent = text;
+      box.appendChild(div);
+      box.scrollTop = box.scrollHeight;
+
+      if (persist && peerAddress && (type === 'me' || type === 'peer')) {
+        saveChatMessage(peerAddress, type, text);
+      }
+    }
+
     function bytesToB64(str) {
       return bluetoothle.bytesToEncodedString(bluetoothle.stringToBytes(str));
     }
 
     function b64ToBytesText(b64) {
       return bluetoothle.bytesToString(bluetoothle.encodedStringToBytes(b64));
-    }
-
-    function createMsgDiv(text, type) {
-      const div = document.createElement('div');
-      div.className = 'msg ' + type;
-      div.textContent = text;
-      return div;
-    }
-
-    function appendMsgToDom(text, type) {
-      const box = document.getElementById('chatBox');
-      const div = createMsgDiv(text, type);
-      box.appendChild(div);
-      box.scrollTop = box.scrollHeight;
-    }
-
-    function addMsg(text, type) {
-      appendMsgToDom(text, type);
-    }
-
-    function getOrCreateChat(key, name, avatar) {
-      if (!chats[key]) {
-        chats[key] = {
-          key: key,
-          name: name || key,
-          avatar: avatar || '👤',
-          messages: [],
-          outbox: []
-        };
-        saveChats();
-      } else {
-        if (name) chats[key].name = name;
-        if (avatar) chats[key].avatar = avatar;
-      }
-      return chats[key];
-    }
-
-    function renderChat(key) {
-      const box = document.getElementById('chatBox');
-      box.innerHTML = '';
-      const chat = chats[key];
-      if (!chat) return;
-      chat.messages.forEach(m => {
-        appendMsgToDom(m.text, m.from === 'me' ? 'me' : (m.from === 'system' ? 'system' : 'peer'));
-      });
-    }
-
-    function updateChatHeader() {
-      const chat = chats[currentChatKey];
-      const name = chat ? chat.name : peerName;
-      let status;
-      if (isConnected) status = 'в сети';
-      else if (isConnecting) status = 'подключение...';
-      else status = 'не в сети';
-      document.getElementById('peerTitle').textContent = name + ' • ' + status;
     }
 
     function openProfileScreen() {
@@ -260,64 +245,31 @@
       );
     }
 
-    // ================= Миграция временного чата в именованный =================
-    function migrateChat(oldKey, newKey, newName) {
-      if (!oldKey || !newKey || oldKey === newKey) {
-        if (newKey) {
-          const ch = getOrCreateChat(newKey, newName);
-          if (oldKey && chats[oldKey]) {
-            ch.messages = chats[oldKey].messages.concat(ch.messages);
-            ch.outbox = chats[oldKey].outbox.concat(ch.outbox || []);
-            delete chats[oldKey];
-            saveChats();
-          }
-        }
-        return newKey;
-      }
-
-      if (!chats[oldKey]) {
-        getOrCreateChat(newKey, newName);
-        return newKey;
-      }
-
-      if (!chats[newKey]) {
-        chats[newKey] = chats[oldKey];
-        chats[newKey].key = newKey;
-        chats[newKey].name = newName;
-        delete chats[oldKey];
-      } else {
-        chats[newKey].messages = chats[oldKey].messages.concat(chats[newKey].messages);
-        chats[newKey].messages.sort((a, b) => (a.ts || 0) - (b.ts || 0));
-        chats[newKey].outbox = chats[oldKey].outbox.concat(chats[newKey].outbox || []);
-        delete chats[oldKey];
-      }
-      saveChats();
-      return newKey;
+    // ================= ОТКРЫТИЕ ЧАТА =================
+    function openChatScreen(address, name) {
+      peerAddress = address;
+      peerName = knownPeers[address] || name;
+      document.getElementById('peerTitle').textContent = peerName + ' • не в сети';
+      renderHistory(address);
+      showScreen('chatScreen');
     }
 
-    // ================= ОТКРЫТИЕ ЧАТА И ПОДКЛЮЧЕНИЕ =================
-    function openChatWithPeer(address, displayName) {
+    function openChatWithPeer(address, name) {
+      if (isConnecting) return;
+      isConnecting = true;
+      isResetting = false;
       connectGeneration++;
       const myGen = connectGeneration;
 
-      const initialKey = knownPeers[address] || displayName || address;
-      const knownName = knownPeers[address];
-
-      currentChatKey = initialKey;
-      getOrCreateChat(currentChatKey, knownName || displayName);
-
-      peerAddress = address;
-      peerName = knownName || displayName;
-      isConnected = false;
-      isConnecting = true;
-      pendingNameSent = false;
+      peerName = knownPeers[address] || name;
+      pendingMessages = [];
       receiveBuffer.parts = null;
       receiveBuffer.total = 0;
       clearTimers();
 
-      renderChat(currentChatKey);
-      updateChatHeader();
-      showScreen('chatScreen');
+      openChatScreen(address, peerName);
+      document.getElementById('peerTitle').textContent = peerName + ' • подключение...';
+      addMsg("Подключение к собеседнику...", "system", false);
 
       const stopBoth = (done) => {
         let count = 2;
@@ -332,7 +284,7 @@
           if (myGen !== connectGeneration) return;
           connectRetryCount = 0;
           doConnect(address, peerName, myGen);
-        }, 400);
+        }, 350);
       });
     }
 
@@ -340,24 +292,17 @@
       if (isConnected) return;
       isConnected = true;
       isConnecting = false;
-      updateChatHeader();
+      document.getElementById('peerTitle').textContent = peerName + ' • в сети';
+      addMsg("Соединение установлено", "system", false);
 
-      if (!pendingNameSent) {
-        pendingNameSent = true;
-        sendMessage(`NAME:${myProfile.avatar} ${myProfile.name}`);
-      }
-
-      // Отправляем накопленные сообщения из outbox
-      const key = (peerAddress && knownPeers[peerAddress]) || currentChatKey;
-      const chat = chats[key];
-      if (chat && chat.outbox && chat.outbox.length > 0) {
-        const items = chat.outbox.slice();
-        chat.outbox = [];
-        saveChats();
-        items.forEach(it => sendMessage(it.text));
+      if (pendingMessages.length > 0) {
+        const msgs = pendingMessages.slice();
+        pendingMessages = [];
+        msgs.forEach(m => sendMessage(m));
       }
     }
 
+    // ================= ОТПРАВКА И ПРИЁМ =================
     function sendMessage(text) {
       const fullB64 = bytesToB64(text);
       if (!fullB64) return;
@@ -373,7 +318,7 @@
       }
 
       if (chunks.length > MAX_CHUNKS) {
-        appendMsgToDom("Сообщение слишком длинное", "system");
+        addMsg("Сообщение слишком длинное", "system", false);
         return;
       }
 
@@ -423,15 +368,13 @@
       if (text.startsWith("NAME:")) {
         const nameFromPeer = text.slice(5);
         peerName = nameFromPeer;
-
         if (peerAddress) {
           knownPeers[peerAddress] = nameFromPeer;
-          saveKnownPeers();
+          savePeers();
         }
 
-        const oldKey = currentChatKey;
-        const newKey = migrateChat(oldKey, nameFromPeer, nameFromPeer);
-        currentChatKey = newKey;
+        document.getElementById('peerTitle').textContent =
+          nameFromPeer + (isConnected ? ' • в сети' : ' • подключение...');
 
         if (peerAddress) {
           const card = document.getElementById('dev_' + peerAddress);
@@ -441,27 +384,11 @@
           }
         }
 
-        if (document.getElementById('chatScreen').classList.contains('active')) {
-          if (oldKey !== newKey) {
-            renderChat(currentChatKey);
-          }
-          updateChatHeader();
-        }
-
         if (isServerMode) {
           sendMessage(`NAME:${myProfile.avatar} ${myProfile.name}`);
         }
       } else {
-        // Обычное входящее сообщение
-        let key = currentChatKey;
-        if (peerAddress && knownPeers[peerAddress]) key = knownPeers[peerAddress];
-        const chat = getOrCreateChat(key, key);
-        chat.messages.push({ from: 'peer', text: text, ts: Date.now() });
-        saveChats();
-
-        if (document.getElementById('chatScreen').classList.contains('active') && key === currentChatKey) {
-          appendMsgToDom(text, 'peer');
-        }
+        addMsg(text, 'peer', true);
       }
     }
 
@@ -471,7 +398,7 @@
       if (isServerMode) {
         bluetoothle.notify(
           () => {},
-          err => appendMsgToDom("Ошибка отправки: " + JSON.stringify(err), "system"),
+          err => addMsg("Ошибка отправки: " + JSON.stringify(err), "system", false),
           {
             address: peerAddress,
             service: SERVICE_UUID,
@@ -482,7 +409,7 @@
       } else {
         bluetoothle.write(
           () => {},
-          err => appendMsgToDom("Ошибка отправки: " + JSON.stringify(err), "system"),
+          err => addMsg("Ошибка отправки: " + JSON.stringify(err), "system", false),
           {
             address: peerAddress,
             service: SERVICE_UUID,
@@ -499,8 +426,12 @@
       if (bleInited) { cb(); return; }
       bluetoothle.initialize(
         res => {
-          if (res.status === "enabled") { bleInited = true; cb(); }
-          else if (res.status === "disabled") setStatus("Включите Bluetooth в настройках!");
+          if (res.status === "enabled") {
+            bleInited = true;
+            cb();
+          } else if (res.status === "disabled") {
+            setStatus("Включите Bluetooth в настройках!");
+          }
         },
         err => setStatus("Ошибка BLE: " + JSON.stringify(err)),
         { request: true }
@@ -523,8 +454,12 @@
       bluetoothle.addService(
         () => { serviceAdded = true; cb(); },
         err => {
-          if (JSON.stringify(err).toLowerCase().includes("already")) { serviceAdded = true; cb(); }
-          else setStatus("Ошибка сервиса: " + JSON.stringify(err));
+          if (JSON.stringify(err).toLowerCase().includes("already")) {
+            serviceAdded = true;
+            cb();
+          } else {
+            setStatus("Ошибка сервиса: " + JSON.stringify(err));
+          }
         },
         {
           service: SERVICE_UUID,
@@ -538,12 +473,10 @@
     }
 
     function startAdvertising(cb) {
-      if (isAdvertising) { if (cb) cb(); return; }
-      const isAndroid = /Android/i.test(navigator.userAgent);
-      const params = { includeDeviceName: false, mode: "lowLatency", connectable: true };
-      if (isAndroid) params.service = SERVICE_UUID;
-      else params.services = [SERVICE_UUID];
-
+      if (isAdvertising) {
+        if (cb) cb();
+        return;
+      }
       bluetoothle.startAdvertising(
         () => {
           isAdvertising = true;
@@ -560,15 +493,35 @@
             if (cb) cb();
           }
         },
-        params
+        {
+          services: [SERVICE_UUID],
+          includeDeviceName: false,
+          mode: "balanced",
+          connectable: true
+        }
       );
     }
 
     function stopAdvertising(cb) {
-      if (!isAdvertising) { if (cb) cb(); return; }
+      if (!isAdvertising) {
+        if (cb) cb();
+        return;
+      }
       bluetoothle.stopAdvertising(
         () => { isAdvertising = false; if (cb) cb(); },
         () => { isAdvertising = false; if (cb) cb(); }
+      );
+    }
+
+    function stopScanning(cb) {
+      if (!isScanning) {
+        if (cb) cb();
+        return;
+      }
+      scanGeneration++;
+      bluetoothle.stopScan(
+        () => { isScanning = false; if (cb) cb(); },
+        () => { isScanning = false; if (cb) cb(); }
       );
     }
 
@@ -612,9 +565,14 @@
             list.appendChild(card);
           },
           err => {
-            if (gen === scanGeneration) setStatus("Ошибка сканирования: " + JSON.stringify(err));
+            if (gen === scanGeneration) {
+              setStatus("Ошибка сканирования: " + JSON.stringify(err));
+            }
           },
-          { services: [SERVICE_UUID], scanMode: 2 }
+          {
+            services: [SERVICE_UUID],
+            scanMode: 2
+          }
         );
       };
 
@@ -627,20 +585,30 @@
         if (!res || !res.status) return;
 
         if (res.status === "enabled") {
-          // ok
+          // готово
         } else if (res.status === "connected") {
           isServerMode = true;
+          isResetting = false;
           peerAddress = res.address || (res.device && res.device.address) || peerAddress;
+
+          // Важно: останавливаем и рекламу, и сканирование на принимающей стороне
           stopAdvertising();
+          stopScanning();
+
           clearTimers();
+          if (!document.getElementById('chatScreen').classList.contains('active')) {
+            openChatScreen(peerAddress, peerAddress ? `👤 Пользователь Haron (${peerAddress.slice(-4)})` : "Собеседник");
+            document.getElementById('peerTitle').textContent = "Собеседник • подключение...";
+          }
 
           peripheralConnectTimer = setTimeout(() => {
             peripheralConnectTimer = null;
             if (isServerMode && !isConnected) {
               isServerMode = false;
-              peerAddress = null;
+              addMsg("Соединение не завершено", "system", false);
+              openRadar();
               startAdvertising();
-              setStatus("Соединение не завершено, снова ищем...");
+              if (!isScanning) startScanning();
             }
           }, 20000);
 
@@ -650,31 +618,25 @@
           isServerMode = false;
           isConnected = false;
           isConnecting = false;
-          pendingNameSent = false;
-          peerAddress = null;
           receiveBuffer.parts = null;
           receiveBuffer.total = 0;
 
-          if (wasInChat) {
-            updateChatHeader();
-            appendMsgToDom("Собеседник отключился", "system");
+          if (wasInChat && !isResetting) {
+            document.getElementById('peerTitle').textContent = peerName + ' • не в сети';
+            addMsg("Собеседник отключился", "system", false);
           }
+
           startAdvertising();
+          if (!isScanning) startScanning();
 
         } else if (res.status === "writeRequested") {
           clearTimers();
           if (res.address) peerAddress = res.address;
-
           markConnected();
 
           if (!document.getElementById('chatScreen').classList.contains('active')) {
-            // Если чат не открыт — открываем чат с этим пользователем по его имени (если уже знаем)
-            const key = knownPeers[peerAddress] || (peerAddress + '');
-            currentChatKey = key;
-            getOrCreateChat(key, knownPeers[peerAddress] || 'Собеседник');
-            renderChat(key);
-            updateChatHeader();
-            showScreen('chatScreen');
+            openChatScreen(peerAddress, peerAddress ? `👤 Пользователь Haron (${peerAddress.slice(-4)})` : "Собеседник");
+            markConnected();
           }
 
           if (res.value) {
@@ -683,7 +645,11 @@
           }
 
           if (res.requestId !== undefined && res.requestId !== null) {
-            bluetoothle.respond(() => {}, () => {}, { requestId: res.requestId, status: "success" });
+            bluetoothle.respond(
+              () => {},
+              () => {},
+              { requestId: res.requestId, status: "success" }
+            );
           }
         }
       } catch (e) {
@@ -692,20 +658,25 @@
     }
 
     // ================= КЛИЕНТ =================
-    function failConnectAndReset(address, message) {
+    function failConnectAndReset(address, message, myGen) {
+      if (myGen !== undefined && myGen !== connectGeneration) return;
+
       isConnecting = false;
+      isResetting = true;
       isConnected = false;
       isServerMode = false;
       receiveBuffer.parts = null;
       receiveBuffer.total = 0;
       clearTimers();
 
-      updateChatHeader();
-      appendMsgToDom(message + " Сообщения отправятся при подключении.", "system");
+      addMsg(message, "system", false);
+      document.getElementById('peerTitle').textContent = peerName + ' • не в сети';
 
       closeDevice(address, () => {
-        startAdvertising();
+        isResetting = false;
       });
+
+      startAdvertising();
     }
 
     function doConnect(address, name, myGen) {
@@ -715,8 +686,8 @@
       connectTimeoutTimer = setTimeout(() => {
         if (myGen !== connectGeneration || isConnected) return;
         connectTimeoutTimer = null;
-        failConnectAndReset(address, "Тайм-аут подключения.");
-      }, 12000);
+        failConnectAndReset(address, "Тайм-аут подключения. Попробуйте ещё раз.", myGen);
+      }, 20000);
 
       bluetoothle.connect(
         connRes => {
@@ -724,55 +695,73 @@
           if (!connRes || !connRes.status) return;
 
           if (connRes.status === "connected") {
-            if (connectTimeoutTimer) { clearTimeout(connectTimeoutTimer); connectTimeoutTimer = null; }
+            if (connectTimeoutTimer) {
+              clearTimeout(connectTimeoutTimer);
+              connectTimeoutTimer = null;
+            }
             connectRetryCount = 0;
             isServerMode = false;
             peerAddress = address;
 
-            bluetoothle.stopScan(() => { isScanning = false; }, () => { isScanning = false; });
+            // Даём стеку Android стабилизироваться перед discover
+            setTimeout(() => {
+              if (myGen !== connectGeneration) return;
 
-            bluetoothle.discover(
-              () => {
-                if (myGen !== connectGeneration) return;
-                bluetoothle.subscribe(
-                  subRes => {
-                    if (myGen !== connectGeneration) return;
-                    if (!subRes) return;
-                    if (subRes.status === "subscribed") {
-                      markConnected();
-                    } else if (subRes.status === "subscribedResult" && subRes.value) {
-                      if (!isConnected) markConnected();
-                      const packet = b64ToBytesText(subRes.value);
-                      handleIncomingPacket(packet);
-                    }
-                  },
-                  err => failConnectAndReset(address, "Ошибка подписки: " + JSON.stringify(err)),
-                  { address: address, service: SERVICE_UUID, characteristic: CHAR_UUID }
-                );
-              },
-              err => failConnectAndReset(address, "Ошибка discover: " + JSON.stringify(err)),
-              { address: address, clearCache: true }
-            );
+              bluetoothle.discover(
+                () => {
+                  if (myGen !== connectGeneration) return;
+                  bluetoothle.subscribe(
+                    subRes => {
+                      if (myGen !== connectGeneration) return;
+                      if (!subRes) return;
+                      if (subRes.status === "subscribed") {
+                        markConnected();
+                        sendMessage(`NAME:${myProfile.avatar} ${myProfile.name}`);
+                      } else if (subRes.status === "subscribedResult" && subRes.value) {
+                        if (!isConnected) markConnected();
+                        const packet = b64ToBytesText(subRes.value);
+                        handleIncomingPacket(packet);
+                      }
+                    },
+                    err => {
+                      failConnectAndReset(address, "Ошибка подписки: " + JSON.stringify(err), myGen);
+                    },
+                    { address: address, service: SERVICE_UUID, characteristic: CHAR_UUID }
+                  );
+                },
+                err => {
+                  failConnectAndReset(address, "Ошибка discover: " + JSON.stringify(err), myGen);
+                },
+                { address: address }
+              );
+            }, 300);
+
           } else if (connRes.status === "disconnected") {
-            failConnectAndReset(address, "Собеседник отключился.");
+            if (isResetting) return;
+            failConnectAndReset(address, "Собеседник отключился", myGen);
           }
         },
         err => {
           if (myGen !== connectGeneration) return;
-          if (connectTimeoutTimer) { clearTimeout(connectTimeoutTimer); connectTimeoutTimer = null; }
+          if (connectTimeoutTimer) {
+            clearTimeout(connectTimeoutTimer);
+            connectTimeoutTimer = null;
+          }
 
           const msg = err && err.message ? err.message : JSON.stringify(err);
+          isResetting = true;
 
           closeDevice(address, () => {
+            isResetting = false;
             if (myGen !== connectGeneration) return;
             if (connectRetryCount < 2) {
               connectRetryCount++;
-              const delay = 900 * connectRetryCount;
-              appendMsgToDom(`Повторная попытка подключения (${connectRetryCount}/2)...`, "system");
+              const delay = 1000 * connectRetryCount;
+              addMsg(`Повторная попытка подключения (${connectRetryCount}/2)...`, "system", false);
               setTimeout(() => doConnect(address, name, myGen), delay);
             } else {
               connectRetryCount = 0;
-              failConnectAndReset(address, "Не удалось подключиться: " + msg + ".");
+              failConnectAndReset(address, "Не удалось подключиться: " + msg, myGen);
             }
           });
         },
@@ -783,6 +772,7 @@
     // ================= КНОПКИ =================
     document.getElementById('scanNearbyBtn').addEventListener('click', () => {
       const perms = window.cordova && cordova.plugins && cordova.plugins.permissions;
+
       const startAll = () => {
         ensureBleInit(() => {
           ensurePeripheral(() => {
@@ -811,18 +801,14 @@
       const text = input.value.trim();
       if (!text) return;
 
-      appendMsgToDom(text, 'me');
+      addMsg(text, 'me', true);
       input.value = '';
 
-      const chat = getOrCreateChat(currentChatKey, peerName);
-      chat.messages.push({ from: 'me', text: text, ts: Date.now() });
-
-      if (isConnected && peerAddress) {
+      if (isConnected) {
         sendMessage(text);
       } else {
-        chat.outbox.push({ text: text, ts: Date.now() });
+        pendingMessages.push(text);
       }
-      saveChats();
     });
 
     document.getElementById('msgInput').addEventListener('keydown', (e) => {
@@ -836,18 +822,21 @@
       const oldAddress = peerAddress;
       const wasClient = !isServerMode;
 
+      isResetting = true;
       connectGeneration++;
       clearTimers();
       isConnecting = false;
       isConnected = false;
       isServerMode = false;
-      pendingNameSent = false;
       peerAddress = null;
+      pendingMessages = [];
       receiveBuffer.parts = null;
       receiveBuffer.total = 0;
-      // ВАЖНО: currentChatKey не сбрасываем в null — чат остаётся в истории.
+
       if (oldAddress && wasClient) {
-        closeDevice(oldAddress, () => {});
+        closeDevice(oldAddress, () => { isResetting = false; });
+      } else {
+        setTimeout(() => { isResetting = false; }, 300);
       }
 
       openRadar();
