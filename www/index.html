@@ -344,10 +344,16 @@
       if (!peerAddress) return;
       const encoded = bytesToB64(packet);
       if (isServerMode) {
+        // ИСПРАВЛЕНИЕ: на Android notify требует параметр address
         bluetoothle.notify(
           () => {},
           err => addMsg("Ошибка отправки: " + JSON.stringify(err), "system"),
-          { service: SERVICE_UUID, characteristic: CHAR_UUID, value: encoded }
+          {
+            address: peerAddress,
+            service: SERVICE_UUID,
+            characteristic: CHAR_UUID,
+            value: encoded
+          }
         );
       } else {
         bluetoothle.write(
@@ -526,7 +532,7 @@
           // готово
         } else if (res.status === "connected") {
           isServerMode = true;
-          peerAddress = res.address || (res.device && res.device.address) || null;
+          peerAddress = res.address || (res.device && res.device.address) || peerAddress;
           stopAdvertising();
 
           clearTimers();
@@ -557,6 +563,8 @@
 
         } else if (res.status === "writeRequested") {
           clearTimers();
+          // ИСПРАВЛЕНИЕ: на всякий случай сохраняем адрес из writeRequested
+          if (res.address) peerAddress = res.address;
           markConnected();
 
           if (!document.getElementById('chatScreen').classList.contains('active')) {
