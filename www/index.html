@@ -101,6 +101,7 @@
     let pendingMessages = [];
     const receiveBuffer = { parts: null, total: 0 };
     const closingAddresses = new Set();
+    const knownPeers = {};
 
     function showScreen(id) {
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
@@ -208,14 +209,14 @@
       const myGen = connectGeneration;
 
       peerAddress = address;
-      peerName = name;
+      peerName = knownPeers[address] || name;
       isConnected = false;
       pendingMessages = [];
       receiveBuffer.parts = null;
       receiveBuffer.total = 0;
       clearTimers();
 
-      document.getElementById('peerTitle').textContent = name + ' • подключение...';
+      document.getElementById('peerTitle').textContent = peerName + ' • подключение...';
       document.getElementById('chatBox').innerHTML = "";
       addMsg("Подключение к собеседнику...", "system");
       showScreen('chatScreen');
@@ -232,8 +233,8 @@
         setTimeout(() => {
           if (myGen !== connectGeneration) return;
           connectRetryCount = 0;
-          doConnect(address, name, myGen);
-        }, 350);
+          doConnect(address, peerName, myGen);
+        }, 400);
       });
     }
 
@@ -277,6 +278,7 @@
     }
 
     function handleIncomingPacket(packet) {
+      if (!packet) return;
       const m = packet.match(/^#(\d+)\/(\d+)#([\s\S]*)$/);
       if (!m) {
         return processFullB64(packet);
@@ -315,10 +317,13 @@
       if (text.startsWith("NAME:")) {
         const nameFromPeer = text.slice(5);
         peerName = nameFromPeer;
+        if (peerAddress) knownPeers[peerAddress] = nameFromPeer;
+
         if (document.getElementById('chatScreen').classList.contains('active')) {
           document.getElementById('peerTitle').textContent =
             nameFromPeer + (isConnected ? ' • в сети' : ' • подключение...');
         }
+
         if (peerAddress) {
           const card = document.getElementById('dev_' + peerAddress);
           if (card) {
@@ -326,6 +331,7 @@
             if (span) span.innerHTML = `<b>${escapeHtml(nameFromPeer)}</b>`;
           }
         }
+
         if (isServerMode) {
           sendMessage(`NAME:${myProfile.avatar} ${myProfile.name}`);
         }
@@ -414,8 +420,18 @@
         if (cb) cb();
         return;
       }
-      // Важно: только services (без дублирующего service), includeDeviceName: false,
-      // чтобы 128-битный UUID FFE0 гарантированно попал в основной рекламный пакет.
+      const isAndroid = /Android/i.test(navigator.userAgent);
+      const params = {
+        includeDeviceName: false,
+        mode: "lowLatency",
+        connectable: true
+      };
+      if (isAndroid) {
+        params.service = SERVICE_UUID;
+      } else {
+        params.services = [SERVICE_UUID];
+      }
+
       bluetoothle.startAdvertising(
         () => {
           isAdvertising = true;
@@ -432,12 +448,7 @@
             if (cb) cb();
           }
         },
-        {
-          services: [SERVICE_UUID],
-          includeDeviceName: false,
-          mode: "balanced",
-          connectable: true
-        }
+        params
       );
     }
 
@@ -469,22 +480,15 @@
         bluetoothle.startScan(
           scanRes => {
             if (gen !== scanGeneration) return;
-            if (scanRes.status !== "scanResult") return;
-
-            const adv = scanRes.advertisement || {};
-            const uuids = []
-              .concat(scanRes.services || [])
-              .concat(adv.serviceUuids || [])
-              .map(u => String(u).toUpperCase());
-
-            // Оставляем только устройства Haron (UUID содержит FFE0)
-            if (!uuids.some(u => u.includes("FFE0"))) return;
+            if (!scanRes || scanRes.status !== "scanResult") return;
+            if (!scanRes.address) return;
 
             const list = document.getElementById('nearbyList');
             if (document.getElementById('dev_' + scanRes.address)) return;
 
-            const shortId = scanRes.address ? scanRes.address.slice(-4) : "0000";
-            const displayName = `👤 Пользователь Haron (${shortId})`;
+            const shortId = scanRes.address.slice(-4);
+            const known = knownPeers[scanRes.address];
+            const displayName = known || `👤 Пользователь Haron (${shortId})`;
 
             const card = document.createElement('div');
             card.className = 'user-card';
@@ -504,8 +508,8 @@
             }
           },
           {
-            services: [],
-            scanMode: 1
+            services: [SERVICE_UUID],
+            scanMode: 2
           }
         );
       };
@@ -590,7 +594,9 @@
       clearTimers();
 
       closeDevice(address, () => {
+        openRadar();
         startAdvertising();
+        if (!isScanning) startScanning();
       });
     }
 
@@ -626,10 +632,12 @@
                 bluetoothle.subscribe(
                   subRes => {
                     if (myGen !== connectGeneration) return;
+                    if (!subRes) return;
                     if (subRes.status === "subscribed") {
                       markConnected();
                       sendMessage(`NAME:${myProfile.avatar} ${myProfile.name}`);
                     } else if (subRes.status === "subscribedResult" && subRes.value) {
+                      if (!isConnected) markConnected();
                       const packet = b64ToBytesText(subRes.value);
                       handleIncomingPacket(packet);
                     }
@@ -714,6 +722,13 @@
         sendMessage(text);
       } else {
         pendingMessages.push(text);
+      }
+    });
+
+    document.getElementById('msgInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        document.getElementById('sendBtn').click();
       }
     });
 
