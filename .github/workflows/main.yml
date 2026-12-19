@@ -30,13 +30,17 @@ jobs:
           cp config.xml build_app/config.xml
           cd build_app
 
+          # Ключевой шаг: Cordova в CI может не создать platforms/plugins сама
+          mkdir -p platforms plugins
+
           echo "=== Добавление платформы Android ==="
           cordova platform add android@13.0.0
           cordova platform list
-          echo "=== Содержимое platforms ==="
-          ls -la platforms
+
+          echo "=== Проверка расположения platforms ==="
+          find . -maxdepth 2 -type d -name platforms -print
           if [ ! -d "platforms/android" ]; then
-            echo "ОШИБКА: platforms/android не существует после добавления платформы"
+            echo "ОШИБКА: platforms/android всё ещё не существует"
             exit 1
           fi
 
@@ -47,7 +51,7 @@ jobs:
           echo "=== Подготовка Android ==="
           cordova prepare android
 
-          echo "=== Патч манифестов для AGP 8 ==="
+          echo "=== Патч манифестов для AGP 8 (удаление package, добавление namespace) ==="
           node -e '
           const fs = require("fs");
           const path = require("path");
@@ -59,29 +63,26 @@ jobs:
               else cb(p);
             }
           }
-          walk("platforms/android", (p) => {
-            if (p.endsWith("AndroidManifest.xml")) {
-              let content = fs.readFileSync(p, "utf8");
-              const m = content.match(/package="([^"]+)"/);
-              if (m) {
-                const pkg = m[1];
-                fs.writeFileSync(p, content.replace(/ package="[^"]*"/g, ""), "utf8");
-                const gradle = path.join(path.dirname(path.dirname(p)), "build.gradle");
-                if (fs.existsSync(gradle)) {
-                  let g = fs.readFileSync(gradle, "utf8");
-                  if (!g.includes("namespace")) {
-                    g = g.replace(/android\s*\{/, `android {\n    namespace "${pkg}"`);
-                    fs.writeFileSync(gradle, g, "utf8");
+          // Патчим манифесты и build.gradle в platforms/android и plugins
+          ["platforms/android", "plugins"].forEach(root => {
+            walk(root, (p) => {
+              if (p.endsWith("AndroidManifest.xml")) {
+                let content = fs.readFileSync(p, "utf8");
+                const m = content.match(/package="([^"]+)"/);
+                if (m) {
+                  const pkg = m[1];
+                  fs.writeFileSync(p, content.replace(/ package="[^"]*"/g, ""), "utf8");
+                  const gradle = path.join(path.dirname(path.dirname(p)), "build.gradle");
+                  if (fs.existsSync(gradle)) {
+                    let g = fs.readFileSync(gradle, "utf8");
+                    if (!g.includes("namespace")) {
+                      g = g.replace(/android\s*\{/, `android {\n    namespace "${pkg}"`);
+                      fs.writeFileSync(gradle, g, "utf8");
+                    }
                   }
                 }
               }
-            }
-          });
-          walk("plugins", (p) => {
-            if (p.endsWith("AndroidManifest.xml")) {
-              let content = fs.readFileSync(p, "utf8");
-              fs.writeFileSync(p, content.replace(/ package="[^"]*"/g, ""), "utf8");
-            }
+            });
           });
           '
 
