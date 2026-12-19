@@ -19,7 +19,7 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Install Cordova and Build APK
+      - name: Install Cordova, prepare Android and build APK
         run: |
           npm install -g cordova@12.0.0
           cordova create build_app com.haron.bluetoothchat Haron
@@ -28,11 +28,57 @@ jobs:
           cp -r www/* build_app/www/
           cp config.xml build_app/config.xml
           cd build_app
-          # Обновляем платформу до 13.0.0 (Gradle 8.7)
+
           cordova platform add android@13.0.0
           cordova plugin add cordova-plugin-bluetoothle@6.7.4
           cordova plugin add cordova-plugin-android-permissions@1.1.5
-          cordova build android
+
+          # Готовим платформу (Cordova сгенерирует build.gradle и namespace)
+          cordova prepare android
+
+          # Исправляем совместимость старых плагинов с AGP 8:
+          # убираем package="..." из AndroidManifest.xml и при необходимости прописываем namespace
+          node -e '
+          const fs = require("fs");
+          const path = require("path");
+          function walk(dir, cb) {
+            if (!fs.existsSync(dir)) return;
+            for (const f of fs.readdirSync(dir)) {
+              const p = path.join(dir, f);
+              if (fs.statSync(p).isDirectory()) walk(p, cb);
+              else cb(p);
+            }
+          }
+          walk("platforms/android", (p) => {
+            if (p.endsWith("AndroidManifest.xml")) {
+              let content = fs.readFileSync(p, "utf8");
+              const m = content.match(/package="([^"]+)"/);
+              if (m) {
+                const pkg = m[1];
+                fs.writeFileSync(p, content.replace(/ package="[^"]*"/g, ""), "utf8");
+                const gradle = path.join(path.dirname(path.dirname(p)), "build.gradle");
+                if (fs.existsSync(gradle)) {
+                  let g = fs.readFileSync(gradle, "utf8");
+                  if (!g.includes("namespace")) {
+                    g = g.replace(/android\s*\{/, `android {\n    namespace "${pkg}"`);
+                    fs.writeFileSync(gradle, g, "utf8");
+                  }
+                }
+              }
+            }
+          });
+          walk("plugins", (p) => {
+            if (p.endsWith("AndroidManifest.xml")) {
+              let content = fs.readFileSync(p, "utf8");
+              fs.writeFileSync(p, content.replace(/ package="[^"]*"/g, ""), "utf8");
+            }
+          });
+          '
+
+          # Собираем напрямую через Gradle wrapper платформы
+          cd platforms/android
+          chmod +x ./gradlew
+          ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
