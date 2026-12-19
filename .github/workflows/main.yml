@@ -35,8 +35,8 @@ jobs:
           echo "=== Добавление платформы Android ==="
           cordova platform add android@13.0.0
 
-          echo "=== Добавление плагинов ==="
-          cordova plugin add cordova-plugin-bluetoothle@6.8.0
+          echo "=== Добавление плагинов (версия 6.7.4) ==="
+          cordova plugin add cordova-plugin-bluetoothle@6.7.4
           cordova plugin add cordova-plugin-android-permissions@1.1.5
 
           echo "=== Подготовка Android ==="
@@ -63,7 +63,7 @@ jobs:
           cp /tmp/gradle-wrapper-gen/gradlew.bat platforms/android/gradlew.bat 2>/dev/null || true
           chmod +x platforms/android/gradlew
 
-          echo "=== Патч манифестов для AGP 8 ==="
+          echo "=== Патч манифестов для AGP 8 (удаление package, добавление namespace) ==="
           node -e '
           const fs = require("fs");
           const path = require("path");
