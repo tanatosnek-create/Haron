@@ -68,13 +68,12 @@
 
   <script src="cordova.js"></script>
   <script>
-    // Полные 128-битные UUID для BLE-сервиса и характеристики
     const SERVICE_UUID = "0000FFE0-0000-1000-8000-00805F9B34FB";
     const CHAR_UUID    = "0000FFE1-0000-1000-8000-00805F9B34FB";
 
-    const CHUNK_SIZE = 10;   // base64-символов на BLE-пакет
-    const CHUNK_DELAY = 40;  // задержка между пакетами, мс
-    const MAX_CHUNKS  = 20;  // ограничение длины сообщения
+    const CHUNK_SIZE = 10;
+    const CHUNK_DELAY = 40;
+    const MAX_CHUNKS  = 20;
 
     let myProfile = null;
     try { myProfile = JSON.parse(localStorage.getItem('haron_profile')); } catch (e) {}
@@ -88,7 +87,6 @@
     let serviceAdded = false;
     let isAdvertising = false;
 
-    // Буфер сборки входящих фрагментов
     const receiveBuffer = { parts: null, total: 0 };
 
     function showScreen(id) {
@@ -152,7 +150,6 @@
 
     if (myProfile && myProfile.name) openRadar();
 
-    // Фрагментация сообщений (формат пакета: #idx/total#<b64>)
     function sendMessage(text) {
       const fullB64 = bytesToB64(text);
       if (!fullB64) return;
