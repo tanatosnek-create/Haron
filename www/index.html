@@ -97,10 +97,12 @@
       document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
       document.getElementById(id).classList.add('active');
     }
+
     function setStatus(text) {
       const el = document.getElementById('radarStatus');
       if (el) el.textContent = text;
     }
+
     function addMsg(text, type) {
       const box = document.getElementById('chatBox');
       const div = document.createElement('div');
@@ -113,6 +115,7 @@
     function bytesToB64(str) {
       return bluetoothle.bytesToEncodedString(bluetoothle.stringToBytes(str));
     }
+
     function b64ToBytesText(b64) {
       return bluetoothle.bytesToString(bluetoothle.encodedStringToBytes(b64));
     }
@@ -126,6 +129,7 @@
       document.getElementById('profileError').textContent = '';
       showScreen('profileScreen');
     }
+
     function openRadar() {
       document.getElementById('myProfileLabel').textContent =
         `${myProfile.avatar} ${myProfile.name}`;
@@ -143,7 +147,10 @@
     document.getElementById('saveProfileBtn').addEventListener('click', () => {
       const name = document.getElementById('userNameInput').value.trim();
       const errEl = document.getElementById('profileError');
-      if (!name) { errEl.textContent = "Пожалуйста, введите ваше имя!"; return; }
+      if (!name) {
+        errEl.textContent = "Пожалуйста, введите ваше имя!";
+        return;
+      }
       errEl.textContent = "";
       myProfile = { name: name, avatar: selectedAvatar };
       try { localStorage.setItem('haron_profile', JSON.stringify(myProfile)); } catch (e) {}
@@ -374,7 +381,6 @@
         );
       };
 
-      // Ждём завершения stopScan, чтобы избежать гонки на Android
       bluetoothle.stopScan(doStart, doStart);
     }
 
@@ -386,8 +392,6 @@
         peerAddress = res.address;
         stopAdvertising();
 
-        // НЕ переключаем экран сразу. Ждём первый пакет (NAME:) от централи.
-        // Если за 5 сек пакет не пришёл — считаем подключение сорванным.
         if (peripheralConnectTimer) clearTimeout(peripheralConnectTimer);
         peripheralConnectTimer = setTimeout(() => {
           peripheralConnectTimer = null;
@@ -424,7 +428,6 @@
           clearTimeout(peripheralConnectTimer);
           peripheralConnectTimer = null;
         }
-        // При первом пакете переключаемся в чат
         if (!document.getElementById('chatScreen').classList.contains('active')) {
           document.getElementById('peerTitle').textContent = "Собеседник рядом";
           document.getElementById('chatBox').innerHTML = "";
@@ -443,10 +446,11 @@
     }
 
     function connectToPeer(address, name) {
+      connectRetryCount = 0;
       closeDevice(peerAddress, () => {
         setTimeout(() => {
           doConnect(address, name);
-        }, 300);
+        }, 500);
       });
     }
 
@@ -455,8 +459,9 @@
       closeDevice(address, () => {
         isServerMode = false;
         peerAddress = null;
+        receiveBuffer.parts = null;
+        receiveBuffer.total = 0;
         openRadar();
-        // Возобновляем рекламу, чтобы снова быть видимым для других
         startAdvertising();
       });
     }
@@ -468,6 +473,9 @@
             connectRetryCount = 0;
             isServerMode = false;
             peerAddress = address;
+
+            bluetoothle.stopScan(() => { isScanning = false; }, () => { isScanning = false; });
+
             bluetoothle.discover(
               () => {
                 bluetoothle.subscribe(
@@ -500,19 +508,19 @@
         err => {
           const msg = err && err.message ? err.message : JSON.stringify(err);
 
-          // Закрываем устройство перед повтором
           closeDevice(address, () => {
-            if (connectRetryCount < 2) {
+            if (connectRetryCount < 3) {
               connectRetryCount++;
-              setStatus(`Повторная попытка подключения (${connectRetryCount}/2)...`);
-              setTimeout(() => doConnect(address, name), 700);
+              const delay = 700 * connectRetryCount;
+              setStatus(`Повторная попытка подключения (${connectRetryCount}/3)...`);
+              setTimeout(() => doConnect(address, name), delay);
             } else {
               connectRetryCount = 0;
               failConnectAndReset(address, "Не удалось подключиться: " + msg);
             }
           });
         },
-        { address: address }
+        { address: address, autoConnect: true }
       );
     }
 
