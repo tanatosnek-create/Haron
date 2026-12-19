@@ -121,6 +121,12 @@
       box.scrollTop = box.scrollHeight;
     }
 
+    function escapeHtml(s) {
+      return String(s).replace(/[&<>"']/g, c => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+      }[c]));
+    }
+
     function bytesToB64(str) {
       return bluetoothle.bytesToEncodedString(bluetoothle.stringToBytes(str));
     }
@@ -313,7 +319,6 @@
           document.getElementById('peerTitle').textContent =
             nameFromPeer + (isConnected ? ' • в сети' : ' • подключение...');
         }
-        // Обновляем карточку в списке, если она есть
         if (peerAddress) {
           const card = document.getElementById('dev_' + peerAddress);
           if (card) {
@@ -327,12 +332,6 @@
       } else {
         addMsg(text, 'peer');
       }
-    }
-
-    function escapeHtml(s) {
-      return String(s).replace(/[&<>"']/g, c => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-      }[c]));
     }
 
     function sendRawPacket(packet) {
@@ -415,6 +414,8 @@
         if (cb) cb();
         return;
       }
+      // Важно: только services (без дублирующего service), includeDeviceName: false,
+      // чтобы 128-битный UUID FFE0 гарантированно попал в основной рекламный пакет.
       bluetoothle.startAdvertising(
         () => {
           isAdvertising = true;
@@ -432,9 +433,8 @@
           }
         },
         {
-          service: SERVICE_UUID,
           services: [SERVICE_UUID],
-          includeDeviceName: true,
+          includeDeviceName: false,
           mode: "balanced",
           connectable: true
         }
@@ -471,29 +471,29 @@
             if (gen !== scanGeneration) return;
             if (scanRes.status !== "scanResult") return;
 
-            // Дополнительная проверка на принадлежность к Haron (FFE0)
+            const adv = scanRes.advertisement || {};
             const uuids = []
               .concat(scanRes.services || [])
-              .concat((scanRes.advertisement && scanRes.advertisement.serviceUuids) || []);
-            if (uuids.length > 0 && !uuids.some(u => String(u).toUpperCase().includes("FFE0"))) {
-              return;
-            }
+              .concat(adv.serviceUuids || [])
+              .map(u => String(u).toUpperCase());
+
+            // Оставляем только устройства Haron (UUID содержит FFE0)
+            if (!uuids.some(u => u.includes("FFE0"))) return;
 
             const list = document.getElementById('nearbyList');
             if (document.getElementById('dev_' + scanRes.address)) return;
 
             const shortId = scanRes.address ? scanRes.address.slice(-4) : "0000";
-            const btName = scanRes.name && scanRes.name.trim() ? scanRes.name.trim() : null;
-            const title = btName ? `👤 ${btName} (${shortId})` : `👤 Пользователь Haron (${shortId})`;
+            const displayName = `👤 Пользователь Haron (${shortId})`;
 
             const card = document.createElement('div');
             card.className = 'user-card';
             card.id = 'dev_' + scanRes.address;
             card.dataset.address = scanRes.address;
-            card.innerHTML = `<span><b>${escapeHtml(title)}</b></span><button>Написать</button>`;
+            card.innerHTML = `<span><b>${escapeHtml(displayName)}</b></span><button>Написать</button>`;
 
             card.addEventListener('click', () => {
-              openChatWithPeer(card.dataset.address, title);
+              openChatWithPeer(card.dataset.address, displayName);
             });
 
             list.appendChild(card);
@@ -504,10 +504,8 @@
             }
           },
           {
-            services: [SERVICE_UUID],
-            scanMode: 1,
-            matchMode: 1,
-            matchNum: 1
+            services: [],
+            scanMode: 1
           }
         );
       };
@@ -531,14 +529,12 @@
           peripheralConnectTimer = setTimeout(() => {
             peripheralConnectTimer = null;
             if (isServerMode && !document.getElementById('chatScreen').classList.contains('active')) {
-              const addr = peerAddress;
               isServerMode = false;
               peerAddress = null;
-              // На сервере не вызываем close(), чтобы не уронить GATT-стек
               startAdvertising();
               setStatus("Соединение не завершено, снова ищем...");
             }
-          }, 15000);
+          }, 20000);
 
         } else if (res.status === "disconnected") {
           clearTimers();
@@ -553,7 +549,6 @@
             addMsg("Собеседник отключился", "system");
             openRadar();
           }
-          // Рестарт рекламы после отключения центрального устройства
           startAdvertising();
 
         } else if (res.status === "writeRequested") {
@@ -584,7 +579,7 @@
       }
     }
 
-    // ================= ЦЕНТРАЛЬНОЕ УСТРОЙСТВО (КЛИЕНТ) =================
+    // ================= КЛИЕНТ (ЦЕНТРАЛЬНОЕ УСТРОЙСТВО) =================
     function failConnectAndReset(address, message) {
       isConnecting = false;
       addMsg(message, "system");
@@ -596,14 +591,6 @@
 
       closeDevice(address, () => {
         startAdvertising();
-        const card = document.getElementById('dev_' + address);
-        if (card) {
-          const span = card.querySelector('span');
-          if (span) {
-            const btName = card.dataset.btName || 'Пользователь Haron';
-            span.innerHTML = `<b>${escapeHtml(btName)}</b>`;
-          }
-        }
       });
     }
 
@@ -727,13 +714,6 @@
         sendMessage(text);
       } else {
         pendingMessages.push(text);
-      }
-    });
-
-    document.getElementById('msgInput').addEventListener('keydown', (e) => {
-      if (e.key === 'Enter') {
-        e.preventDefault();
-        document.getElementById('sendBtn').click();
       }
     });
 
