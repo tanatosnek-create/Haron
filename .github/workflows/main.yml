@@ -42,8 +42,26 @@ jobs:
           echo "=== Подготовка Android ==="
           cordova prepare android
 
-          echo "=== Содержимое AndroidManifest.xml (для проверки) ==="
-          cat platforms/android/app/src/main/AndroidManifest.xml
+          echo "=== Добавление зеркал Maven в build.gradle ==="
+          python3 - <<'PY'
+          import re, pathlib
+          mirrors = """
+              maven { url 'https://maven.aliyun.com/repository/google' }
+              maven { url 'https://maven.aliyun.com/repository/public' }
+              maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
+          """
+          for p in [
+              pathlib.Path('platforms/android/build.gradle'),
+              pathlib.Path('platforms/android/app/build.gradle')
+          ]:
+              if not p.exists():
+                  continue
+              text = p.read_text()
+              # Вставляем зеркала в начало всех блоков repositories
+              text = re.sub(r'(repositories\s*\{)', r'\1' + mirrors, text)
+              p.write_text(text)
+          print('Mirrors inserted')
+          PY
 
           BUILD_DIR="$(pwd)"
 
@@ -63,7 +81,7 @@ jobs:
           cp /tmp/gradle-wrapper-gen/gradlew.bat platforms/android/gradlew.bat 2>/dev/null || true
           chmod +x platforms/android/gradlew
 
-          echo "=== Патч манифестов для AGP 8 (удаление package, добавление namespace) ==="
+          echo "=== Патч манифестов для AGP 8 ==="
           node -e '
           const fs = require("fs");
           const path = require("path");
@@ -100,7 +118,7 @@ jobs:
 
           echo "=== Сборка APK ==="
           cd platforms/android
-          ./gradlew assembleDebug --stacktrace
+          ./gradlew assembleDebug --refresh-dependencies --stacktrace
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
