@@ -35,19 +35,15 @@ jobs:
           echo "=== Добавление платформы Android ==="
           cordova platform add android@13.0.0
 
-          echo "=== Добавление плагинов (версия 6.7.4) ==="
+          echo "=== Добавление плагинов ==="
           cordova plugin add cordova-plugin-bluetoothle@6.7.4
           cordova plugin add cordova-plugin-android-permissions@1.1.5
 
           echo "=== Подготовка Android ==="
           cordova prepare android
 
-          # КЛЮЧЕВОЙ ШАГ: Очистка сгенерированного манифеста
-          echo "=== Очистка сгенерированного AndroidManifest.xml ==="
-          rm -f platforms/android/app/src/main/AndroidManifest.xml
-
-          echo "=== Повторная подготовка Android (создаст чистый манифест) ==="
-          cordova prepare android
+          echo "=== Содержимое AndroidManifest.xml (для проверки) ==="
+          cat platforms/android/app/src/main/AndroidManifest.xml
 
           BUILD_DIR="$(pwd)"
 
