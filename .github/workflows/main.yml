@@ -43,15 +43,9 @@ jobs:
           echo "=== Подготовка Android ==="
           cordova prepare android
 
-          echo "=== Копирование Gradle wrapper из tools ==="
-          if [ -d "platforms/android/tools" ]; then
-            cp -r platforms/android/tools/gradle platforms/android/
-            cp platforms/android/tools/gradlew* platforms/android/ 2>/dev/null || true
-            chmod +x platforms/android/gradlew
-          else
-            echo "ОШИБКА: platforms/android/tools не существует"
-            exit 1
-          fi
+          echo "=== Генерация Gradle Wrapper 8.7 ==="
+          cd platforms/android
+          gradle wrapper --gradle-version 8.7
 
           echo "=== Патч манифестов для AGP 8 (удаление package, добавление namespace) ==="
           node -e '
@@ -88,7 +82,7 @@ jobs:
           '
 
           echo "=== Сборка APK ==="
-          cd platforms/android
+          chmod +x ./gradlew
           ./gradlew assembleDebug --stacktrace
 
       - name: Upload APK
