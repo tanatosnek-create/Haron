@@ -42,26 +42,33 @@ jobs:
           echo "=== Подготовка Android ==="
           cordova prepare android
 
-          echo "=== Добавление зеркал Maven в build.gradle ==="
+          echo "=== Принудительное добавление зеркал Maven во все build.gradle ==="
           python3 - <<'PY'
-          import re, pathlib
+          import pathlib, re
+
           mirrors = """
               maven { url 'https://maven.aliyun.com/repository/google' }
               maven { url 'https://maven.aliyun.com/repository/public' }
               maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }
           """
-          for p in [
-              pathlib.Path('platforms/android/build.gradle'),
-              pathlib.Path('platforms/android/app/build.gradle')
-          ]:
-              if not p.exists():
-                  continue
-              text = p.read_text()
-              # Вставляем зеркала в начало всех блоков repositories
-              text = re.sub(r'(repositories\s*\{)', r'\1' + mirrors, text)
-              p.write_text(text)
-          print('Mirrors inserted')
+
+          root = pathlib.Path('platforms/android')
+          for path in root.rglob('build.gradle'):
+              text = path.read_text()
+              # Вставляем зеркала в начало каждого блока repositories { ... }
+              # (включая buildscript и allprojects)
+              new_text = re.sub(
+                  r'(repositories\s*\{)',
+                  r'\1' + mirrors,
+                  text
+              )
+              if new_text != text:
+                  path.write_text(new_text)
+                  print(f'Patched: {path}')
           PY
+
+          echo "=== Проверка содержимого корневого build.gradle ==="
+          head -n 40 platforms/android/build.gradle
 
           BUILD_DIR="$(pwd)"
 
@@ -81,7 +88,7 @@ jobs:
           cp /tmp/gradle-wrapper-gen/gradlew.bat platforms/android/gradlew.bat 2>/dev/null || true
           chmod +x platforms/android/gradlew
 
-          echo "=== Патч манифестов для AGP 8 ==="
+          echo "=== Патч манифестов для AGP 8 (удаление package, добавление namespace) ==="
           node -e '
           const fs = require("fs");
           const path = require("path");
