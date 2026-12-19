@@ -2,8 +2,7 @@
 <widget id="com.haron.bluetoothchat" version="1.4.0"
         xmlns="http://www.w3.org/ns/widgets"
         xmlns:android="http://schemas.android.com/apk/res/android"
-        xmlns:cdv="http://cordova.apache.org/ns/1.0"
-        xmlns:tools="http://schemas.android.com/tools">
+        xmlns:cdv="http://cordova.apache.org/ns/1.0">
     <name>Haron</name>
     <description>Bluetooth Low Energy Messenger</description>
     <content src="index.html" />
@@ -12,29 +11,4 @@
     <preference name="android-minSdkVersion" value="24" />
     <preference name="android-targetSdkVersion" value="34" />
     <preference name="android-compileSdkVersion" value="34" />
-
-    <platform name="android">
-        <config-file target="app/src/main/AndroidManifest.xml" parent="/manifest">
-            <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30" />
-            <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30" />
-            <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
-            <uses-permission android:name="android.permission.BLUETOOTH_SCAN" />
-            <uses-permission android:name="android.permission.BLUETOOTH_ADVERTISE" />
-            <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
-            <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
-            <uses-feature android:name="android.hardware.bluetooth_le" android:required="true" />
-        </config-file>
-
-        <!-- Принудительно задаём android:exported для MainActivity -->
-        <edit-config file="AndroidManifest.xml" target="/manifest/application/activity[@android:name='MainActivity']" mode="merge">
-            <activity android:exported="true" tools:replace="android:exported" />
-        </edit-config>
-
-        <!-- Разрешаем конфликт AD_SERVICES_CONFIG, если он возникнет -->
-        <config-file parent="./application" target="AndroidManifest.xml">
-            <property android:name="android.adservices.AD_SERVICES_CONFIG"
-                      android:resource="@xml/gma_ad_services_config"
-                      tools:replace="android:resource" />
-        </config-file>
-    </platform>
 </widget>
