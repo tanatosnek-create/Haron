@@ -22,6 +22,29 @@ jobs:
       - name: Install Cordova, prepare Android and build APK
         run: |
           set -e
+
+          # 1. Глобальный init-скрипт для подмены Maven Central на зеркало Google
+          mkdir -p ~/.gradle/init.d
+          cat > ~/.gradle/init.d/maven-mirror.gradle <<'EOF'
+          def mirrorUrl = 'https://maven-central.storage-download.googleapis.com/maven2/'
+          def centralHosts = ['repo.maven.apache.org', 'repo1.maven.org']
+
+          def useMirror = { RepositoryHandler repos ->
+            repos.withType(MavenArtifactRepository).configureEach { repo ->
+              if (repo.url.toString() in centralHosts) {
+                repo.url = mirrorUrl
+              }
+            }
+          }
+
+          allprojects {
+            buildscript {
+              useMirror(repositories)
+            }
+            useMirror(repositories)
+          }
+          EOF
+
           npm install -g cordova@12.0.0
           cordova create build_app com.haron.bluetoothchat Haron
           rm -rf build_app/www/*
@@ -42,6 +65,26 @@ jobs:
           echo "=== Подготовка Android ==="
           cordova prepare android
 
+          # 2. Дублирующий патч build.gradle (на случай, если init.gradle не перехватит buildscript)
+          python3 - <<'PY'
+          import pathlib, re
+
+          mirror_block = """
+              maven { url 'https://maven-central.storage-download.googleapis.com/maven2/' }
+          """
+
+          for path in pathlib.Path('platforms/android').rglob('build.gradle'):
+              text = path.read_text()
+              new_text = re.sub(
+                  r'(repositories\s*\{)',
+                  r'\1' + mirror_block,
+                  text
+              )
+              if new_text != text:
+                  path.write_text(new_text)
+                  print(f'Patched: {path}')
+          PY
+
           BUILD_DIR="$(pwd)"
 
           echo "=== Генерация Gradle Wrapper 8.7 ==="
@@ -58,16 +101,10 @@ jobs:
           cp /tmp/gradle-wrapper-gen/gradlew.bat platforms/android/gradlew.bat 2>/dev/null || true
           chmod +x platforms/android/gradlew
 
-          echo "=== Патч Maven, манифестов, namespace и разрешений ==="
+          echo "=== Патч манифестов, namespace и разрешений ==="
           node <<'NODE'
           const fs = require('fs');
           const path = require('path');
-
-          const mirrors = [
-            "    maven { url 'https://maven.aliyun.com/repository/google' }",
-            "    maven { url 'https://maven.aliyun.com/repository/public' }",
-            "    maven { url 'https://maven.aliyun.com/repository/gradle-plugin' }"
-          ].join('\n');
 
           function walk(dir, cb) {
             if (!fs.existsSync(dir)) return;
@@ -77,14 +114,6 @@ jobs:
               else cb(p);
             }
           }
-
-          walk('platforms/android', (p) => {
-            if (p.endsWith('build.gradle')) {
-              let text = fs.readFileSync(p, 'utf8');
-              const newText = text.replace(/(repositories\s*\{)/g, '$1\n' + mirrors);
-              if (newText !== text) fs.writeFileSync(p, newText, 'utf8');
-            }
-          });
 
           function findGradle(manifestPath) {
             let cur = path.dirname(manifestPath);
@@ -110,7 +139,7 @@ jobs:
                 if (body.includes('<intent-filter') && !/android:exported=/.test(attrs)) {
                   attrs += ' android:exported="false"';
                 }
-                return '<' + tag + attrs + '>' + body + '</' + tag + '>';
+                return `<${tag}${attrs}>${body}</${tag}>`;
               });
 
               fs.writeFileSync(p, content, 'utf8');
