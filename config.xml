@@ -2,14 +2,16 @@
 <widget id="com.haron.bluetoothchat" version="1.4.0"
         xmlns="http://www.w3.org/ns/widgets"
         xmlns:android="http://schemas.android.com/apk/res/android"
-        xmlns:cdv="http://cordova.apache.org/ns/1.0">
+        xmlns:cdv="http://cordova.apache.org/ns/1.0"
+        xmlns:tools="http://schemas.android.com/tools">
     <name>Haron</name>
     <description>Bluetooth Low Energy Messenger</description>
     <content src="index.html" />
 
     <preference name="AndroidXEnabled" value="true" />
-    <preference name="android-minSdkVersion" value="23" />
-    <preference name="android-targetSdkVersion" value="33" />
+    <preference name="android-minSdkVersion" value="24" />
+    <preference name="android-targetSdkVersion" value="34" />
+    <preference name="android-compileSdkVersion" value="34" />
 
     <platform name="android">
         <config-file target="AndroidManifest.xml" parent="/manifest">
