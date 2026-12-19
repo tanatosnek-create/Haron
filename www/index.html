@@ -150,6 +150,20 @@
 
     if (myProfile && myProfile.name) openRadar();
 
+    // ---------- Закрытие текущего/старого соединения ----------
+    function closeDevice(address, callback) {
+      if (!address) {
+        if (callback) callback();
+        return;
+      }
+      bluetoothle.close(
+        () => { if (callback) callback(); },
+        () => { if (callback) callback(); }, // даже если ошибка — продолжаем
+        { address: address }
+      );
+    }
+
+    // ---------- Отправка сообщений ----------
     function sendMessage(text) {
       const fullB64 = bytesToB64(text);
       if (!fullB64) return;
@@ -245,6 +259,7 @@
       }
     }
 
+    // ---------- BLE инициализация ----------
     function ensureBleInit(cb) {
       if (bleInited) { cb(); return; }
       bluetoothle.initialize(
@@ -367,6 +382,7 @@
         showScreen('chatScreen');
       } else if (res.status === "disconnected") {
         const wasInChat = document.getElementById('chatScreen').classList.contains('active');
+        const oldAddress = peerAddress;
         isServerMode = false;
         peerAddress = null;
         receiveBuffer.parts = null;
@@ -375,6 +391,8 @@
           openRadar();
           setStatus("Собеседник отключился");
         }
+        // закрываем устройство после отключения
+        closeDevice(oldAddress, () => {});
         startAdvertising();
       } else if (res.status === "writeRequested") {
         const packet = b64ToBytesText(res.value);
@@ -389,7 +407,18 @@
       }
     }
 
+    // ---------- Подключение к собеседнику ----------
     function connectToPeer(address, name) {
+      // Сначала закрываем предыдущее соединение, если оно было
+      closeDevice(peerAddress, () => {
+        // Небольшая задержка, чтобы Android успел освободить ресурс
+        setTimeout(() => {
+          doConnect(address, name);
+        }, 300);
+      });
+    }
+
+    function doConnect(address, name) {
       bluetoothle.connect(
         connRes => {
           if (connRes.status === "connected") {
@@ -423,11 +452,25 @@
             setStatus("Собеседник отключился");
           }
         },
-        err => setStatus("Не удалось подключиться: " + JSON.stringify(err)),
+        err => {
+          const msg = err && err.message ? err.message : JSON.stringify(err);
+          if (msg.includes("previously connected")) {
+            // Плагин помнит старое соединение — закрываем и пробуем снова
+            setStatus("Закрываем старое соединение и пробуем снова...");
+            closeDevice(address, () => {
+              setTimeout(() => {
+                doConnect(address, name);
+              }, 500);
+            });
+          } else {
+            setStatus("Не удалось подключиться: " + msg);
+          }
+        },
         { address: address }
       );
     }
 
+    // ---------- Кнопки ----------
     document.getElementById('scanNearbyBtn').addEventListener('click', () => {
       const perms = window.cordova && cordova.plugins && cordova.plugins.permissions;
 
@@ -464,8 +507,10 @@
     });
 
     document.getElementById('leaveChatBtn').addEventListener('click', () => {
-      if (peerAddress && !isServerMode) {
-        bluetoothle.disconnect(() => {}, () => {}, { address: peerAddress });
+      const oldAddress = peerAddress;
+      if (oldAddress && !isServerMode) {
+        // Используем close вместо disconnect, как рекомендует плагин
+        closeDevice(oldAddress, () => {});
       }
       peerAddress = null;
       isServerMode = false;
