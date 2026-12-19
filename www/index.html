@@ -447,11 +447,41 @@
 
     function connectToPeer(address, name) {
       connectRetryCount = 0;
-      closeDevice(peerAddress, () => {
-        setTimeout(() => {
-          doConnect(address, name);
-        }, 500);
-      });
+      const perms = window.cordova && cordova.plugins && cordova.plugins.permissions;
+      if (perms) {
+        perms.checkPermission(perms.BLUETOOTH_CONNECT, status => {
+          if (status.hasPermission) {
+            closeDevice(peerAddress, () => {
+              setTimeout(() => {
+                doConnect(address, name);
+              }, 500);
+            });
+          } else {
+            perms.requestPermission(perms.BLUETOOTH_CONNECT, () => {
+              closeDevice(peerAddress, () => {
+                setTimeout(() => {
+                  doConnect(address, name);
+                }, 500);
+              });
+            }, err => {
+              setStatus("Нужно разрешение на подключение Bluetooth");
+            });
+          }
+        }, err => {
+          // если checkPermission не сработал, пробуем подключиться
+          closeDevice(peerAddress, () => {
+            setTimeout(() => {
+              doConnect(address, name);
+            }, 500);
+          });
+        });
+      } else {
+        closeDevice(peerAddress, () => {
+          setTimeout(() => {
+            doConnect(address, name);
+          }, 500);
+        });
+      }
     }
 
     function failConnectAndReset(address, message) {
@@ -499,7 +529,7 @@
               err => {
                 failConnectAndReset(address, "Ошибка discover: " + JSON.stringify(err));
               },
-              { address: address }
+              { address: address, clearCache: true }
             );
           } else if (connRes.status === "disconnected") {
             failConnectAndReset(address, "Собеседник отключился");
