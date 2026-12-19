@@ -69,9 +69,9 @@
 
   <script src="cordova.js"></script>
   <script>
-    // Короткие UUID — Android сам расширяет их до 128-битных и фильтр сканирования работает надёжно
-    const SERVICE_UUID = "FFE0";
-    const CHAR_UUID    = "FFE1";
+    // Полные 128-битные UUID — надёжнее для Android
+    const SERVICE_UUID = "0000FFE0-0000-1000-8000-00805F9B34FB";
+    const CHAR_UUID    = "0000FFE1-0000-1000-8000-00805F9B34FB";
 
     const CHUNK_SIZE = 10;
     const CHUNK_DELAY = 45;
@@ -445,12 +445,15 @@
     function ensurePeripheral(cb) {
       if (peripheralInited) { cb(); return; }
       bluetoothle.initializePeripheral(
-        onPeripheralEvent,
+        res => {
+          if (res && res.status === "enabled") {
+            peripheralInited = true;
+            cb();
+          }
+        },
         err => setStatus("Ошибка BLE-сервера: " + JSON.stringify(err)),
         { request: true }
       );
-      peripheralInited = true;
-      setTimeout(cb, 450);
     }
 
     function ensureService(cb) {
@@ -482,17 +485,12 @@
         return;
       }
 
-      const isAndroid = /Android/i.test(navigator.userAgent);
       const params = {
+        services: [SERVICE_UUID],
         includeDeviceName: false,
         mode: "lowLatency",
         connectable: true
       };
-      if (isAndroid) {
-        params.service = SERVICE_UUID;
-      } else {
-        params.services = [SERVICE_UUID];
-      }
 
       bluetoothle.startAdvertising(
         () => {
@@ -551,6 +549,11 @@
             if (!scanRes || scanRes.status !== "scanResult") return;
             if (!scanRes.address) return;
 
+            // Проверяем, что в рекламе есть наш сервис
+            const services = scanRes.services || [];
+            const hasHaron = services.some(u => String(u).toUpperCase().includes("FFE0"));
+            if (!hasHaron) return;
+
             const list = document.getElementById('nearbyList');
             if (document.getElementById('dev_' + scanRes.address)) return;
 
@@ -576,8 +579,9 @@
             }
           },
           {
-            services: [SERVICE_UUID],
-            scanMode: 2
+            services: [],
+            scanMode: 2,
+            allowDuplicates: false
           }
         );
       };
