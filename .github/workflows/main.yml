@@ -21,6 +21,7 @@ jobs:
 
       - name: Install Cordova, prepare Android and build APK
         run: |
+          set -e
           npm install -g cordova@12.0.0
           cordova create build_app com.haron.bluetoothchat Haron
           rm -rf build_app/www/*
@@ -29,15 +30,24 @@ jobs:
           cp config.xml build_app/config.xml
           cd build_app
 
+          echo "=== Добавление платформы Android ==="
           cordova platform add android@13.0.0
+          cordova platform list
+          echo "=== Содержимое platforms ==="
+          ls -la platforms
+          if [ ! -d "platforms/android" ]; then
+            echo "ОШИБКА: platforms/android не существует после добавления платформы"
+            exit 1
+          fi
+
+          echo "=== Добавление плагинов ==="
           cordova plugin add cordova-plugin-bluetoothle@6.7.4
           cordova plugin add cordova-plugin-android-permissions@1.1.5
 
-          # Готовим платформу (Cordova сгенерирует build.gradle и namespace)
+          echo "=== Подготовка Android ==="
           cordova prepare android
 
-          # Исправляем совместимость старых плагинов с AGP 8:
-          # убираем package="..." из AndroidManifest.xml и при необходимости прописываем namespace
+          echo "=== Патч манифестов для AGP 8 ==="
           node -e '
           const fs = require("fs");
           const path = require("path");
@@ -75,7 +85,7 @@ jobs:
           });
           '
 
-          # Собираем напрямую через Gradle wrapper платформы
+          echo "=== Сборка APK ==="
           cd platforms/android
           chmod +x ./gradlew
           ./gradlew assembleDebug --stacktrace
